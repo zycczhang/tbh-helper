@@ -37,7 +37,7 @@
   },
   "plague": {
     "difficulty": "折磨",
-    "strength": 1
+    "strength": 2
   },
   "chest": {
     "enabled": true,
@@ -68,6 +68,10 @@
   "window": {
     "width": 420,
     "height": 840,
-    "opacity": 0.97
+    "opacity": 1.0,
+    "theme": "light",
+    "topmost": false,
+    "x": 1460,
+    "y": 40
   }
 }

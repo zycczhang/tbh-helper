@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TBH 小助手 · 界面方案 v2</title>
+<style>
+  *{box-sizing:border-box}
+  html,body{margin:0;min-height:100%}
+  body{
+    font-family:"Segoe UI","PingFang SC","Microsoft YaHei UI",-apple-system,sans-serif;
+    background:
+      radial-gradient(1200px 600px at 20% 0%, #e9edf3 0%, transparent 60%),
+      radial-gradient(900px 500px at 90% 100%, #e6efe9 0%, transparent 55%),
+      #eef0f4;
+    color:#1a1a1f;
+    padding:28px 20px 40px;
+  }
+  .page-head{max-width:940px;margin:0 auto 22px;display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .page-head h1{font-size:17px;margin:0;font-weight:650;letter-spacing:-.2px}
+  .page-head p{margin:0;font-size:13px;color:#69707d}
+  .stage{display:flex;gap:30px;justify-content:center;align-items:flex-start;flex-wrap:wrap}
+
+  /* ============ 应用外壳 ============ */
+  .phone{
+    width:400px;height:840px;
+    border-radius:20px;overflow:hidden;
+    display:flex;flex-direction:column;
+    border:1px solid var(--line);
+    background:var(--page);
+    color:var(--ink);
+    box-shadow:0 18px 48px rgba(20,28,45,.14), 0 2px 8px rgba(20,28,45,.06);
+    font-size:13px;
+    position:relative;
+  }
+  .caption{text-align:center;font-size:12px;color:#7b8290;margin-top:10px}
+
+  /* 浅色 */
+  .phone.light{
+    --page:#f6f7f9; --card:#ffffff; --soft:#f1f2f5; --inset:#eceef2;
+    --line:#e7e8ec; --line2:#d8dae0;
+    --ink:#18181d; --ink2:#5b5f69; --ink3:#8d919b;
+    --accent:#0f9d78; --accent-hi:#0c8a69; --accent-ink:#ffffff;
+    --accent-soft:#e6f6f0; --accent-text:#0a7d5f;
+    --danger:#cf4545; --danger-soft:#fcecec; --danger-line:#f3d3d3;
+    --amber:#c4871a; --amber-soft:#fdf3e0;
+    --shadow:0 1px 2px rgba(16,24,40,.04), 0 1px 3px rgba(16,24,40,.06);
+    --shadow-btn:0 1px 2px rgba(16,24,40,.10);
+  }
+  /* 深色 */
+  .phone.dark{
+    --page:#121317; --card:#1b1d22; --soft:#23252b; --inset:#191b20;
+    --line:#2a2d34; --line2:#393d46;
+    --ink:#eceef2; --ink2:#a4a9b4; --ink3:#71767f;
+    --accent:#19b981; --accent-hi:#22c98e; --accent-ink:#08120e;
+    --accent-soft:rgba(25,185,129,.14); --accent-text:#4adcaa;
+    --danger:#e06060; --danger-soft:rgba(224,96,96,.12); --danger-line:rgba(224,96,96,.28);
+    --amber:#e0a53c; --amber-soft:rgba(224,165,60,.12);
+    --shadow:0 1px 2px rgba(0,0,0,.30);
+    --shadow-btn:0 1px 2px rgba(0,0,0,.30);
+    border-color:#262a31;
+  }
+
+  /* ============ 顶栏 ============ */
+  .bar{display:flex;align-items:center;gap:8px;padding:14px 16px 10px;flex:none}
+  .mark{
+    width:26px;height:26px;border-radius:9px;background:var(--accent);color:var(--accent-ink);
+    display:grid;place-items:center;font-weight:800;font-size:13px;letter-spacing:-.5px;
+    box-shadow:var(--shadow-btn);
+  }
+  .brand{font-size:14px;font-weight:650;letter-spacing:-.1px;display:flex;align-items:baseline;gap:6px}
+  .brand .ver{font-size:11px;color:var(--ink3);font-weight:400}
+  .grow{flex:1}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;
+    border-radius:999px;background:var(--soft);color:var(--ink2);
+    font-size:12px;border:1px solid var(--line);
+  }
+  .pill .dot{width:7px;height:7px;border-radius:50%;background:var(--ink3)}
+  .pill.run{background:var(--accent-soft);border-color:transparent;color:var(--accent-text);font-weight:600}
+  .pill.run .dot{background:var(--accent);box-shadow:0 0 0 3px rgba(15,157,120,.16)}
+  .pill.pause{background:var(--amber-soft);border-color:transparent;color:var(--amber);font-weight:600}
+  .pill.pause .dot{background:var(--amber)}
+  .icon-btn{
+    width:30px;height:30px;border:1px solid transparent;background:transparent;color:var(--ink2);
+    border-radius:9px;display:grid;place-items:center;cursor:pointer;transition:.15s;
+  }
+  .icon-btn:hover{background:var(--soft);color:var(--ink)}
+  .icon-btn svg{width:17px;height:17px}
+  .icon-btn.close:hover{background:var(--danger-soft);color:var(--danger)}
+  .vline{width:1px;height:16px;background:var(--line2);margin:0 2px;flex:none}
+  .ghost-btn{
+    border:0;background:transparent;color:var(--ink2);font-family:inherit;
+    font-size:12px;height:28px;padding:0 9px;border-radius:8px;cursor:pointer;
+    transition:.15s;flex:none;
+  }
+  .ghost-btn:hover{background:var(--soft);color:var(--ink)}
+  .ghost-btn.close:hover{background:var(--danger-soft);color:var(--danger)}
+
+  /* ============ 状态区 ============ */
+  .hero{padding:2px 16px 12px;flex:none}
+  .hero-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:1px}
+  .label{font-size:12px;color:var(--ink3);letter-spacing:.3px}
+  .timer{font-size:12px;color:var(--ink3);font-variant-numeric:tabular-nums}
+  .value-row{display:flex;align-items:baseline;gap:8px;margin:1px 0 9px}
+  .value{font-size:34px;font-weight:700;letter-spacing:-1px;line-height:1.05;font-variant-numeric:tabular-nums}
+  .value .of{font-size:13px;font-weight:500;color:var(--ink3);letter-spacing:0}
+  .delta{font-size:11px;color:var(--ink3);margin-left:auto;font-variant-numeric:tabular-nums}
+  .track{position:relative;height:10px;border-radius:999px;background:var(--inset);overflow:visible}
+  .fill{height:100%;border-radius:999px;background:var(--accent);transition:width .5s ease}
+  .tick{position:absolute;top:-4px;bottom:-4px;width:2px;border-radius:2px;background:var(--line2)}
+  .tick.warn{background:var(--danger)}
+  .scale{position:relative;height:16px;margin-top:5px;font-size:10.5px;color:var(--ink3);font-variant-numeric:tabular-nums}
+  .scale span{position:absolute;transform:translateX(-50%)}
+  .scale span:first-child{left:0;transform:none}
+  .scale span:last-child{right:0;transform:none}
+  .scale .at{color:var(--danger);font-weight:600}
+  .hint{font-size:11.5px;color:var(--ink3);margin-top:6px}
+  .hint b{color:var(--ink2);font-weight:600}
+
+  /* ============ 主操作 ============ */
+  .actions{display:flex;gap:10px;padding:0 16px 12px;flex:none}
+  .btn{
+    border:1px solid transparent;border-radius:12px;cursor:pointer;
+    font-family:inherit;font-size:13.5px;font-weight:650;
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;
+    height:42px;transition:.15s;letter-spacing:.1px;
+  }
+  .btn svg{width:15px;height:15px}
+  .btn.primary{flex:2;background:var(--accent);color:var(--accent-ink);box-shadow:var(--shadow-btn)}
+  .btn.primary:hover{background:var(--accent-hi)}
+  .btn.stop{flex:1.25;background:var(--danger-soft);color:var(--danger);border-color:var(--danger-line)}
+  .btn.stop:hover{filter:brightness(.98)}
+  .btn.icon-only{
+    flex:0 0 44px;background:var(--soft);border-color:var(--line);color:var(--ink2);
+  }
+  .btn.icon-only:hover{background:var(--inset);color:var(--ink)}
+  .btn kbd{
+    font-family:ui-monospace,Consolas,monospace;font-size:10.5px;font-weight:600;
+    padding:2px 5px;border-radius:5px;background:rgba(127,127,127,.16);opacity:.85;letter-spacing:0;
+  }
+
+  /* ============ 可滚动设置区 ============ */
+  .scroll{flex:1;min-height:0;overflow-y:auto;padding:0 16px 6px;scrollbar-width:thin}
+  .scroll::-webkit-scrollbar{width:8px}
+  .scroll::-webkit-scrollbar-thumb{background:var(--line2);border-radius:99px;border:2px solid var(--page)}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:2px 14px}
+  .group{padding:8px 0}
+  .group + .group{border-top:1px solid var(--line)}
+  .group-title{font-size:12px;color:var(--ink3);margin-bottom:6px;display:flex;justify-content:space-between;align-items:baseline}
+  .group-title .sub{font-size:11px;color:var(--ink3);opacity:.85}
+
+  .row{display:flex;align-items:center;gap:10px;min-height:36px}
+  .row + .row{margin-top:2px}
+  .row .k{font-size:13px;color:var(--ink2)}
+  .row .tail{font-size:12px;color:var(--ink3);margin-left:auto}
+  .row .fill-x{flex:1}
+
+  /* 分段选择 */
+  .segment{display:flex;gap:2px;padding:2px;background:var(--soft);border:1px solid var(--line);border-radius:11px}
+  .segment.grow{flex:1}
+  .segment button{
+    flex:1;border:0;background:transparent;color:var(--ink2);font-family:inherit;
+    font-size:12.5px;padding:7px 0;border-radius:9px;cursor:pointer;transition:.13s;white-space:nowrap;
+  }
+  .segment button:hover{color:var(--ink)}
+  .segment button.on{background:var(--card);color:var(--ink);font-weight:650;box-shadow:var(--shadow-btn)}
+
+  /* 步进器 */
+  .stepper{display:inline-flex;align-items:center;background:var(--soft);border:1px solid var(--line);border-radius:11px;height:32px;overflow:hidden}
+  .stepper button{
+    width:30px;height:30px;border:0;background:transparent;color:var(--ink2);
+    font-size:15px;line-height:1;cursor:pointer;display:grid;place-items:center;transition:.13s;
+  }
+  .stepper button:hover{background:var(--inset);color:var(--ink)}
+  .stepper .val{
+    min-width:44px;text-align:center;font-weight:650;font-size:13px;
+    font-variant-numeric:tabular-nums;color:var(--ink);
+  }
+
+  /* 下拉 */
+  .select{
+    appearance:none;-webkit-appearance:none;font-family:inherit;
+    background:var(--soft) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16'><path fill='%23888' d='M4.5 6.2l3.5 3.6 3.5-3.6'/></svg>") no-repeat right 10px center;
+    border:1px solid var(--line);border-radius:11px;color:var(--ink);
+    font-size:12.5px;height:34px;padding:0 26px 0 11px;cursor:pointer;
+  }
+  .select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+
+  /* 开关 */
+  .switch-row{display:flex;align-items:center;gap:10px;cursor:pointer;min-height:32px}
+  .switch-row .txt{font-size:13px;color:var(--ink2)}
+  .switch{
+    margin-left:auto;width:38px;height:22px;border-radius:999px;background:var(--line2);
+    position:relative;transition:background .18s;flex:none;
+  }
+  .switch::after{
+    content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;
+    background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .18s;
+  }
+  .switch-row.on .switch{background:var(--accent)}
+  .switch-row.on .switch::after{left:19px}
+
+  /* 稀有度胶囊 */
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{
+    font-size:12px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);
+    background:var(--soft);color:var(--ink3);cursor:pointer;user-select:none;
+    transition:.13s;line-height:1.5;
+  }
+  .chip:hover{border-color:var(--line2);color:var(--ink2)}
+  .chip.on{font-weight:650}
+  .chip[data-c="灰"].on{background:rgba(139,133,121,.18);color:#8b8579}
+  .chip[data-c="绿"].on{background:rgba(94,155,94,.16);color:#5e9b5e}
+  .chip[data-c="蓝"].on{background:rgba(92,139,184,.16);color:#5c8bb8}
+  .chip[data-c="金"].on{background:rgba(212,165,58,.18);color:#b8862a}
+  .chip[data-c="红"].on{background:rgba(184,80,44,.16);color:#b8502c}
+
+  /* ============ 底部：统计 + 日志 ============ */
+  .foot{flex:none;padding:0 16px 12px}
+  .stats{display:flex;align-items:center;gap:14px;margin:0 2px 6px;font-size:12px;color:var(--ink3)}
+  .stat{display:flex;align-items:baseline;gap:6px}
+  .stat .v{font-size:13.5px;font-weight:650;color:var(--ink);font-variant-numeric:tabular-nums}
+  .stats .sep{width:1px;height:11px;background:var(--line2)}
+
+  .log{
+    height:124px;background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:10px 12px;overflow:auto;box-shadow:var(--shadow);
+    font-family:ui-monospace,Consolas,"Cascadia Mono",monospace;
+    font-size:11.5px;line-height:1.75;color:var(--ink2);
+    scrollbar-width:thin;
+  }
+  .log::-webkit-scrollbar{width:8px}
+  .log::-webkit-scrollbar-thumb{background:var(--line2);border-radius:99px;border:2px solid var(--card)}
+  .log .ln{display:flex;gap:8px}
+  .log .t{color:var(--ink3);opacity:.8;flex:none}
+  .log .ok{color:var(--accent-text)}
+  .log .warn{color:var(--amber)}
+  .log .err{color:var(--danger)}
+  .log .dim{color:var(--ink3)}
+  .log .m{flex:1;min-width:0}
+</style>
+</head>
+<body>
+
+<div class="page-head">
+  <h1>TBH 小助手 · 界面方案 v2</h1>
+  <p>状态优先：顶部永远是「污染度 + 主操作」，中间设置可滚动，日志固定在底部。窗口无系统标题栏，顶部即标题栏。</p>
+</div>
+
+<div class="stage" id="stage"></div>
+
+<script>
+const ICON = {
+  play: `<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.2c0-.9 1-1.5 1.8-1L18 9.9c.8.5.8 1.7 0 2.2l-8.2 5.7c-.8.5-1.8 0-1.8-1V5.2z"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="5" width="3.4" height="14" rx="1.2"/><rect x="13.6" y="5" width="3.4" height="14" rx="1.2"/></svg>`,
+  stop: `<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.6"/></svg>`,
+  activity: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l2.4-6 4.2 12L16 12h5"/></svg>`,
+  sliders: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h8M16 7h4M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="14" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg>`,
+  pin: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.5h6l-1 5.5 3.5 3.5H6.5L10 9 9 3.5z"/><path d="M12 12.5V20"/></svg>`,
+  close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg>`
+};
+
+function stepper(id, v, lo, hi, step){
+  return `<div class="stepper" data-lo="${lo}" data-hi="${hi}" data-step="${step}">
+    <button data-s="-1">−</button><span class="val" id="${id}">${v}</span><button data-s="1">+</button>
+  </div>`;
+}
+
+function app(theme){
+  const running = theme === 'light';
+  const state = running
+    ? {cls:'run', text:'运行中', btn:`${ICON.pause} 暂停 <kbd>F10</kbd>`}
+    : {cls:'pause', text:'已暂停', btn:`${ICON.play} 继续 <kbd>F10</kbd>`};
+  return `
+  <div class="phone ${theme}">
+    <header class="bar">
+      <span class="mark">T</span>
+      <span class="brand">TBH 小助手 <span class="ver">v0.3.0</span></span>
+      <span class="grow"></span>
+      <span class="pill ${state.cls}"><i class="dot"></i>${state.text}</span>
+      <button class="ghost-btn">配置</button>
+      <button class="ghost-btn">置顶</button>
+      <button class="ghost-btn close" title="关闭">✕</button>
+    </header>
+
+    <section class="hero">
+      <div class="hero-top">
+        <span class="label">污染度</span>
+        <span class="timer">01:12:38</span>
+      </div>
+      <div class="value-row">
+        <span class="value">231<span class="of"> / 360</span></span>
+        <span class="delta">较上次 −38</span>
+      </div>
+      <div class="track">
+        <div class="fill" style="width:64.2%"></div>
+        <i class="tick warn" style="left:88.9%"></i>
+      </div>
+      <div class="scale">
+        <span>0</span>
+        <span class="at" style="left:88.9%">320</span>
+        <span>360</span>
+      </div>
+      <div class="hint">低于 <b>320</b> 去腐蚀 · 高于 <b>360</b> 回瘟疫</div>
+    </section>
+
+    <div class="actions">
+      <button class="btn primary">${state.btn}</button>
+      <button class="btn stop">${ICON.stop} 停止 <kbd>F9</kbd></button>
+      <button class="btn icon-only" style="flex-basis:52px" title="检查游戏界面">自检</button>
+    </div>
+
+    <div class="scroll">
+      <div class="card">
+        <div class="group">
+          <div class="group-title">污染阈值<span class="sub">运行中也能改</span></div>
+          <div class="row">
+            <span class="k">低于</span>
+            ${stepper('low', 320, 0, 2000, 10)}
+            <span class="tail">去腐蚀</span>
+          </div>
+          <div class="row">
+            <span class="k">高于</span>
+            ${stepper('ret', 360, 0, 2000, 10)}
+            <span class="tail">回瘟疫</span>
+          </div>
+        </div>
+
+        <div class="group">
+          <div class="group-title">刷装备关卡<span class="sub">没装备可腐蚀时来刷</span></div>
+          <div class="segment grow" data-seg>
+            <button>普通</button><button>噩梦</button><button>地狱</button><button class="on">折磨</button>
+          </div>
+          <div class="row">
+            <div class="segment grow" data-seg>
+              <button class="on">1 章</button><button>2 章</button><button>3 章</button>
+            </div>
+            <select class="select" aria-label="关卡">
+              <option>1-1</option><option>1-2</option><option>1-3</option>
+              <option>1-4</option><option>1-5</option><option>1-6</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="group">
+          <div class="group-title">瘟疫关卡<span class="sub">返回时打的瘟疫</span></div>
+          <div class="row">
+            <div class="segment grow" data-seg>
+              <button>噩梦</button><button>地狱</button><button class="on">折磨</button>
+            </div>
+            <span class="k" style="margin-left:4px">强度</span>
+            ${stepper('str', 2, 1, 50, 1)}
+          </div>
+        </div>
+
+        <div class="group">
+          <div class="group-title">选项</div>
+          <div class="switch-row on" data-switch>
+            <span class="txt">自动开宝箱</span>
+            <span class="switch"></span>
+          </div>
+          <div class="row" style="margin-top:6px">
+            <span class="k">腐蚀稀有度</span>
+            <div class="chips" style="margin-left:auto">
+              <span class="chip on" data-c="灰">灰</span>
+              <span class="chip on" data-c="绿">绿</span>
+              <span class="chip" data-c="蓝">蓝</span>
+              <span class="chip" data-c="金">金</span>
+              <span class="chip" data-c="红">红</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <div class="stats">
+        <span class="stat"><span class="k">宝箱已开</span><span class="v">12 个</span></span>
+        <span class="sep"></span>
+        <span class="stat"><span class="k">腐蚀获得</span><span class="v">+48</span></span>
+      </div>
+      <div class="log">
+        <div class="ln"><span class="t">12:04:11</span><span class="ok">开始</span><span class="m">自动挂机</span></div>
+        <div class="ln"><span class="t">12:05:02</span><span class="dim">·</span><span class="m">污染度 214，继续挂机</span></div>
+        <div class="ln"><span class="t">12:06:40</span><span class="ok">·</span><span class="m">宝箱已开 ×1</span></div>
+        <div class="ln"><span class="t">12:08:19</span><span class="warn">·</span><span class="m">低于阈值，去腐蚀装备</span></div>
+        <div class="ln"><span class="t">12:09:55</span><span class="dim">·</span><span class="m">污染度 231，继续挂机</span></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+const stage = document.getElementById('stage');
+stage.innerHTML = `<div><div id="p1">${app('light')}</div><div class="caption">浅色</div></div>
+                   <div><div id="p2">${app('dark')}</div><div class="caption">深色</div></div>`;
+
+// ---- 交互演示（纯前端）
+document.addEventListener('click', (e) => {
+  const chip = e.target.closest('.chip');
+  if (chip){ chip.classList.toggle('on'); return; }
+
+  const sw = e.target.closest('[data-switch]');
+  if (sw){ sw.classList.toggle('on'); return; }
+
+  const segBtn = e.target.closest('[data-seg] button');
+  if (segBtn){
+    segBtn.parentElement.querySelectorAll('button').forEach(b => b.classList.remove('on'));
+    segBtn.classList.add('on');
+    return;
+  }
+
+  const step = e.target.closest('.stepper button');
+  if (step){
+    const box = step.parentElement;
+    const val = box.querySelector('.val');
+    const lo = +box.dataset.lo, hi = +box.dataset.hi, s = +box.dataset.step;
+    const next = Math.min(hi, Math.max(lo, (+val.textContent || 0) + s * (+step.dataset.s)));
+    val.textContent = next;
+  }
+});
+</script>
+</body>
+</html>

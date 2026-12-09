@@ -10,9 +10,9 @@ if not exist ".venv\Scripts\pythonw.exe" (
     exit /b 1
 )
 
-".venv\Scripts\python.exe" -c "import numpy, PIL" >nul 2>nul
+".venv\Scripts\python.exe" -c "import numpy, PIL, customtkinter" >nul 2>nul
 if errorlevel 1 (
-    echo [依赖缺失] 缺少 numpy 或 Pillow, 请先双击运行  安装环境.bat
+    echo [依赖缺失] 缺少 numpy / Pillow / customtkinter, 请先双击运行  安装环境.bat
     echo.
     pause
     exit /b 1

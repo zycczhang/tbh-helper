@@ -83,7 +83,11 @@ DEFAULT = {
     "window": {
         "width": 420,
         "height": 840,
-        "opacity": 0.97,
+        "opacity": 1.0,           # 1.0 = 完全不透明，小于 1 的整数会让背景透出桌面
+        "theme": "light",          # light / dark
+        "topmost": False,          # 启动时是否置顶（界面上有「置顶」按钮）
+        "x": None,                 # 记住上次的位置，None 表示用默认位置
+        "y": None,
     },
 }
 
