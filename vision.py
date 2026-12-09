@@ -132,10 +132,14 @@ class DigitReader:
         if start is not None:
             runs.append((start, len(col)))
 
-        # 合并太窄的碎片（抗锯齿会把一个字切碎）
+        # 只合并真正粘连或明显是碎片的块，别把相邻两个数字并成一个
+        widths = sorted(r[1] - r[0] for r in runs)
+        med = widths[len(widths) // 2] if widths else 1
         merged = []
         for r in runs:
-            if merged and r[0] - merged[-1][1] <= 1:
+            w = r[1] - r[0]
+            gap = (r[0] - merged[-1][1]) if merged else 99
+            if merged and (gap == 0 or (gap <= 1 and w < med * 0.45)):
                 merged[-1] = (merged[-1][0], r[1])
             else:
                 merged.append(r)
