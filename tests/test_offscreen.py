@@ -185,6 +185,7 @@ class TestNavigation(unittest.TestCase):
         eng.close_panels = lambda: closed.append(1)
         self.assertTrue(eng.start_plague_level())
         self.assertEqual(closed, [])
+        self.assertTrue(eng._in_plague)
 
 
 class TestChests(unittest.TestCase):
@@ -534,6 +535,30 @@ class TestFarmCycle(unittest.TestCase):
         eng.corrupt_once = lambda: (_ for _ in ()).throw(AssertionError("不该腐蚀"))
         eng.start_plague_level = lambda: (_ for _ in ()).throw(AssertionError("不该回瘟疫"))
         self.assertEqual(eng._handle_pollution(450, 30, 120), 30)
+
+    def test_already_in_plague_does_not_reenter(self):
+        """已经在瘟疫关里就别再点一次节点，否则会把正在打的关卡重开。"""
+        eng = self._eng()
+        eng._in_plague = True
+        eng.start_plague_level = lambda: (_ for _ in ()).throw(
+            AssertionError("已经在瘟疫里，不该重新进"))
+        self.assertEqual(eng._handle_pollution(600, 30, 120), 30)
+
+    def test_not_in_plague_returns_to_plague(self):
+        eng = self._eng()
+        eng._in_plague = False
+        called = []
+        eng.start_plague_level = lambda: called.append("plague") or True
+        self.assertEqual(eng._handle_pollution(600, 30, 120), 30)
+        self.assertEqual(called, ["plague"])
+
+    def test_run_state_follows_where_we_are(self):
+        eng = self._eng()
+        self.assertEqual(eng._run_state(), engmod.STATE_WATCH)
+        eng._in_plague = True
+        self.assertEqual(eng._run_state(), engmod.STATE_PLAGUE)
+        eng._farming = True
+        self.assertEqual(eng._run_state(), engmod.STATE_FARM)
 
 
 class TestStats(unittest.TestCase):

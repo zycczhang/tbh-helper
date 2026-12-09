@@ -70,6 +70,7 @@ class Engine(threading.Thread):
 
         self._speed = 1.0              # 固定等待的倍率：自检时调小
         self._farming = False          # 现在是不是在刷装备关卡里
+        self._in_plague = False        # 现在是不是已经在瘟疫关卡里（别重复点节点）
         self._last_pollution = None
         self._last_img = None
         # 本次运行的统计：开了多少宝箱、腐蚀一共拿到多少污染度
@@ -469,6 +470,7 @@ class Engine(threading.Thread):
         self._pause(1.2)
         self.close_panels()
         self._farming = True
+        self._in_plague = False
         return True
 
     def start_plague_level(self):
@@ -500,6 +502,7 @@ class Engine(threading.Thread):
         # 传送门留着不关：面板开着战斗照常跑，底部/左上角污染度实时更新
         self.log("传送门留着开，污染度实时可见", "dim")
         self._farming = False
+        self._in_plague = True
         return True
 
     # ============================================================ 腐蚀
@@ -958,7 +961,7 @@ class Engine(threading.Thread):
 
             # 还没到下一次读污染度：传送门开着就留着，数字实时可看
             if time.time() < poll_after:
-                self.state(STATE_FARM if self._farming else STATE_WATCH)
+                self.state(self._run_state())
                 if not self._wait(chest_every):
                     break
                 continue
@@ -971,7 +974,9 @@ class Engine(threading.Thread):
                     break
                 continue
 
-            self.log("污染度 %d（%s）" % (p, "刷装备中" if self._farming else "战斗中"), "ok")
+            mode = ("刷装备中" if self._farming
+                    else ("瘟疫中" if self._in_plague else "战斗中"))
+            self.log("污染度 %d（%s）" % (p, mode), "ok")
             poll_after = time.time() + self._handle_pollution(p, read_every, farm_wait)
             continue
 
@@ -988,6 +993,11 @@ class Engine(threading.Thread):
         self._on_pollution(p)
 
         if p >= ret:
+            if self._in_plague:
+                # 已经在瘟疫关里：污染度打到返场线以上是正常的，
+                # 再点一次节点会把正在打的关重开，这里只等
+                self.log("已在瘟疫关卡（%d ≥ %d），继续打" % (p, ret), "dim")
+                return read_every
             self.log("够返场线 %d，回瘟疫" % ret, "ok")
             self.start_plague_level()
             return read_every
@@ -1006,8 +1016,16 @@ class Engine(threading.Thread):
             return farm_wait
 
         # 中间值：传送门留着开，方便实时看污染度
-        self.state(STATE_FARM if self._farming else STATE_WATCH)
+        self.state(self._run_state())
         return read_every
+
+    def _run_state(self):
+        """当前该显示的状态：刷装备 / 瘟疫本 / 普通监控。"""
+        if self._farming:
+            return STATE_FARM
+        if self._in_plague:
+            return STATE_PLAGUE
+        return STATE_WATCH
 
     def _on_pollution(self, p):
         cb = getattr(self, "on_pollution", None)
