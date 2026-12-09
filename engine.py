@@ -380,45 +380,202 @@ class Engine(threading.Thread):
         self._pause(0.8)
         return True
 
+    # 地图面板的 OCR 框。下边界必须压到面板底部：1-1 是整张图最下面那个
+    # 关卡，框短一点它就被切掉一半，OCR 会把「1-1」认成「L-L」，于是
+    # 程序以为没有这一关，滚到底就放弃了。
+    MAP_BOX = (0.645, 0.400, 0.998, 0.782)
+
+    @classmethod
+    def _map_box(cls, w, h):
+        x0, y0, x1, y1 = cls.MAP_BOX
+        return (int(w * x0), int(h * y0), int(w * x1), int(h * y1))
+
+    MAP_OCR_SCALE = 1.5      # 关卡号很小，放大 1.5 倍 OCR 才不会把 1-1 认成 L-L
+
     def _map_items(self):
         img = self._capture()
         w, h = img.size
-        box = (int(w * 0.655), int(h * 0.405), int(w * 0.998), int(h * 0.740))
-        return img, self._ocr(img, box), (int(w * 0.83), int(h * 0.56))
+        x0, y0, x1, y1 = self._map_box(w, h)
+        crop = img.crop((x0, y0, x1, y1))
+        s = self.MAP_OCR_SCALE
+        up = crop.resize((int(crop.width * s), int(crop.height * s)))
+        items = self._ocr(up, (0, 0, up.width, up.height))
+        for it in items:                       # 坐标换回整张截图
+            for k in ("x0", "x1"):
+                it[k] = int(it[k] / s) + x0
+            for k in ("y0", "y1"):
+                it[k] = int(it[k] / s) + y0
+            it["cx"] = (it["x0"] + it["x1"]) // 2
+            it["cy"] = (it["y0"] + it["y1"]) // 2
+        return img, items, (int(w * 0.83), int(h * 0.56))
 
-    @staticmethod
-    def _parse_stage(text):
+    # 关卡号字体很细，OCR 常把数字 1 认成 L / l / I（「1-1」→「L-L」）。
+    # 只在「看起来像关卡号」的文字上做这层替换，中英文标题不受影响。
+    STAGE_CONFUSABLES = str.maketrans({"L": "1", "l": "1", "I": "1",
+                                       "|": "1", "O": "0", "o": "0",
+                                       "S": "5", "B": "8"})
+
+    @classmethod
+    def _parse_stage(cls, text):
         m = re.search(r"(\d+)\s*[-–—]\s*(\d+)", text)
+        if not m and re.search(r"[-–—]", text) and not re.search(r"[一-鿿]", text):
+            fixed = text.translate(cls.STAGE_CONFUSABLES)
+            m = re.search(r"(\d+)\s*[-–—]\s*(\d+)", fixed)
         if not m:
             return None
         return int(m.group(1)), int(m.group(2))
 
+    MAP_SCROLL_NOTCHES = 8      # 一格只挪几个像素，滚 10 格才过一个关卡
+    MAP_ROUNDS = 14
+    THUMB_MOVED = 1.0           # 缩略图平均像素差超过这个值 = 地图真的动了
+
+    def _stage_click_point(self, img, it):
+        """关卡文字左边那个圆形节点才是可点的按钮，点文字没用。
+
+        节点不一定是白色的（1-10 关就是红的），所以不按颜色找，而是在
+        文字左侧那条带子里找「上下起伏最厉害」的一列——圆点有亮芯和深色
+        描边，比底图花哨得多。找不到就退回固定偏移。
+        """
+        cx = it.get("cx", 0)
+        x0 = it.get("x0", cx)
+        x1 = it.get("x1", cx)
+        y0 = it.get("y0", it.get("cy", 0))
+        y1 = it.get("y1", it.get("cy", 0))
+        if img is None or x1 <= x0:       # 没有截图/没有文字框，按经验偏移
+            return x0 - max(8, int((y1 - y0 or 22) * 0.85)), it.get("cy", y0)
+        hgt = max(8, y1 - y0)
+        cy = (y0 + y1) // 2
+        left = max(0, x0 - int(hgt * 3.2))
+        band = img.convert("L").crop(
+            (left, cy - int(hgt * 0.9), max(left + 2, x0 - 1), cy + int(hgt * 0.9)))
+        w, bh = band.size
+        expect = int(hgt * 0.85)
+        if w < 4 or bh < 4:
+            return x0 - expect, cy
+        px = list(band.getdata())
+        stds = []
+        for col in range(w):
+            c = px[col::w]
+            m = sum(c) / len(c)
+            stds.append((sum((v - m) ** 2 for v in c) / len(c)) ** 0.5)
+        top = max(stds)
+        if top < 12:                      # 一条平带子，认不出节点
+            return x0 - expect, cy
+        keep = [i for i, s in enumerate(stds) if s >= top * 0.6]
+        runs, cur = [], [keep[0]]
+        for i in keep[1:]:
+            if i - cur[-1] <= 2:
+                cur.append(i)
+            else:
+                runs.append(cur)
+                cur = [i]
+        runs.append(cur)
+        best = min(runs, key=lambda r: abs(left + sum(r) / len(r) - (x0 - expect)))
+        return left + int(sum(best) / len(best)), cy
+
+    def _labels_from(self, items):
+        """OCR 结果 → {(章,关): item}。"""
+        out = {}
+        for it in items:
+            key = self._parse_stage(it["text"])
+            if key:
+                out[key] = it
+        return out
+
+    @staticmethod
+    def _fmt_stages(keys):
+        return " ".join("%d-%d" % k for k in keys) or "（没认到标签）"
+
+    def _map_thumb(self, img=None):
+        """地图区域的 64×64 灰度缩略图，用来判断「滚了没有」。"""
+        img = img or self._capture()
+        w, h = img.size
+        return img.crop(self._map_box(w, h)).resize((64, 64)).convert("L")
+
+    @staticmethod
+    def _thumb_diff(a, b):
+        from PIL import ImageChops, ImageStat
+        if a is None or b is None:
+            return 255.0
+        return ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
+
+    def _thumb_settled(self, tries=8):
+        """等这次滚动彻底停住，返回停下来那一帧。
+
+        滚轮事件到游戏真正画出来有延迟：刚滚完立刻连拍两帧，拿到的还是
+        一模一样的静止画面，会被误判成「没滚动」。所以先等画面动起来，
+        动过之后再等到它停。
+        """
+        prev = self._map_thumb()
+        started = False
+        for _ in range(tries):
+            self._pause(0.25)
+            cur = self._map_thumb()
+            if self._thumb_diff(prev, cur) > 0.5:
+                started = True
+                prev = cur
+                continue
+            if started:
+                return cur
+        return prev
+
+    def _scroll_map(self, direction, mx, my, prev):
+        """滚一下，返回 (地图是否真的动了, 新帧)。
+
+        不能拿「OCR 认到的关卡标签变没变」当依据：滚 2 格只挪几个像素，
+        标签根本不会变，会被误判成「滚到头了」，然后掉头、再判没变化、
+        直接放弃——真正的原因却是滚得太少。
+        """
+        # 滚轮只会发给「鼠标下面那个窗口」，先确认游戏还在前台
+        self._foreground()
+        winapi.set_cursor_pos(*winapi.client_to_screen(self.hwnd, mx, my))
+        self._pause(0.15)
+        self._wheel(direction * self.MAP_SCROLL_NOTCHES)
+        cur = self._thumb_settled()
+        return self._thumb_diff(prev, cur) > self.THUMB_MOVED, cur
+
     def select_stage(self, chapter, stage):
-        """在章节地图里滚到目标关卡并点它（点标签会弹「进入」框）。"""
+        """在章节地图里滚到目标关卡并点它（点标签会弹「进入」框）。
+
+        1-1 在地图最下面，关卡号越大越靠上；地图打开时停在最上面，
+        滚轮往下（-120）才能看到低号关卡。每滚一次都用画面差判断动没动，
+        一直滚到看见目标，或者两边都到头。
+        """
         want = (int(chapter), int(stage))
-        direction = -1                       # 先往下滚（看更靠上的关卡）
-        last_sig = None
-        for _ in range(12):
+        direction = -1                       # 先往下滚
+        flipped = False
+        moved_any = False
+        prev = self._thumb_settled()
+
+        for round_no in range(1, self.MAP_ROUNDS + 1):
             img, items, (mx, my) = self._map_items()
-            labels = {}
-            for it in items:
-                key = self._parse_stage(it["text"])
-                if key:
-                    labels[key] = it
+            labels = self._labels_from(items)
             if want in labels:
-                it = labels[want]
-                self._click_at(it["cx"], it["cy"], "关卡 %d-%d" % want)
+                x, y = self._stage_click_point(img, labels[want])
+                self._click_at(x, y, "关卡 %d-%d" % want)
                 self._pause(0.8)
                 return True
-            sig = tuple(sorted(labels))
-            if sig == last_sig and labels:
-                direction = -direction
-            last_sig = sig
-            # 鼠标移到地图中间再滚
-            winapi.set_cursor_pos(*winapi.client_to_screen(self.hwnd, mx, my))
-            self._wheel(direction * 2)
-            self._pause(0.4)
-        self.log("地图里没找到关卡 %d-%d" % want, "err")
+            self.log("地图第 %d 轮：%s"
+                     % (round_no, self._fmt_stages(tuple(sorted(labels)))), "dim")
+
+            moved, prev = self._scroll_map(direction, mx, my, prev)
+            if moved:
+                moved_any = True
+                continue
+
+            # 没动：不是滚到头了，就是滚轮根本没送到地图上
+            if moved_any or flipped:
+                self.log("地图已经滚到头，没有关卡 %d-%d（看到过：%s）"
+                         % (want[0], want[1],
+                            self._fmt_stages(tuple(sorted(labels)))), "err")
+                return False
+            self.log("这个方向滚不动，换个方向", "dim")
+            direction = -direction
+            flipped = True
+
+        self.log("地图里没找到关卡 %d-%d（看到过：%s）"
+                 % (want[0], want[1],
+                    self._fmt_stages(tuple(sorted(labels)))), "err")
         return False
 
     def click_enter(self):

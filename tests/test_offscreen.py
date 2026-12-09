@@ -132,14 +132,15 @@ class TestNavigation(unittest.TestCase):
         self.assertEqual(rec.clicks, [])
 
     def test_select_stage_clicks_label(self):
+        """[1-4] 文字在 (1087, 663)，真正能点的是左边那个圆点（约 1048）。"""
         eng = make_engine(fixture("portal_ch1_popup.png"))
         rec = Recorder()
         eng._click_at = rec
         self.assertTrue(eng.select_stage(1, 4))
         self.assertEqual(len(rec.clicks), 1)
         x, y, why = rec.clicks[0]
-        # [1-4] 标签实测 (1087, 663)
-        self.assertLess(abs(x - 1087), 30, rec.clicks)
+        self.assertLess(abs(x - 1048), 25, rec.clicks)   # 点在节点上
+        self.assertLess(x, 1087 - 20, rec.clicks)        # 不在文字上
         self.assertLess(abs(y - 663), 25, rec.clicks)
 
     def test_select_stage_missing_returns_false(self):
@@ -186,6 +187,173 @@ class TestNavigation(unittest.TestCase):
         self.assertTrue(eng.start_plague_level())
         self.assertEqual(closed, [])
         self.assertTrue(eng._in_plague)
+
+
+class TestSelectStageScroll(unittest.TestCase):
+    """地图滚动找关卡：认得出、滚得动、滚不动要大声报错。"""
+
+    def setUp(self):
+        self._orig_cursor = engmod.winapi.set_cursor_pos
+        engmod.winapi.set_cursor_pos = lambda *a, **k: None
+
+    def tearDown(self):
+        engmod.winapi.set_cursor_pos = self._orig_cursor
+
+    def _eng(self, frames, moves):
+        """frames：每轮 _map_items 给一帧标签；moves：每次滚动后「动没动」。"""
+        eng = make_engine(fixture("portal_ch1_popup.png"))
+        eng._pause = lambda *a, **k: None
+        eng._thumb_settled = lambda tries=6: "frame"
+        self.frames = list(frames)
+        self.moves = list(moves)
+        eng.scrolled = []
+
+        def map_items():
+            frame = self.frames.pop(0) if len(self.frames) > 1 else self.frames[0]
+            return (None,
+                    [{"cx": 1000 + i, "cy": 500 + i * 20,
+                      "text": "%d-%d" % k, "score": 0.9}
+                     for i, k in enumerate(frame)],
+                    (1006, 624))
+        eng._map_items = map_items
+
+        def scroll(direction, mx, my, prev):
+            eng.scrolled.append(direction)
+            moved = self.moves.pop(0) if self.moves else False
+            return moved, "frame"
+        eng._scroll_map = scroll
+
+        eng.clicks = []
+        eng._click_at = (lambda x, y, why="":
+                         eng.clicks.append((x, y, why)) or True)
+        return eng
+
+    def test_clicks_when_already_visible(self):
+        eng = self._eng([[(1, 1), (1, 2)]], [])
+        self.assertTrue(eng.select_stage(1, 2))
+        self.assertEqual(len(eng.clicks), 1)
+        self.assertEqual(eng.clicks[0][1], 520)          # 第二行的 y
+        self.assertEqual(eng.scrolled, [])
+
+    def test_scrolls_until_stage_appears(self):
+        eng = self._eng([[(1, 1)], [(1, 2), (1, 3)]], [True])
+        self.assertTrue(eng.select_stage(1, 3))
+        self.assertEqual(eng.scrolled, [-1])             # 先往下滚
+        self.assertIn("1-3", eng.clicks[0][2])
+
+    def test_keeps_scrolling_while_frames_change(self):
+        """画面一直在动就继续滚，不能因为这一步还没看见就掉头。"""
+        eng = self._eng([[(1, 1)]] * 4 + [[(1, 2)]], [True] * 4)
+        self.assertTrue(eng.select_stage(1, 2))
+        self.assertEqual(eng.scrolled, [-1, -1, -1, -1])
+
+    def test_flips_once_when_scroll_does_nothing(self):
+        """一开始这个方向就滚不动（已经在地图顶端）→ 掉头一次。"""
+        eng = self._eng([[(1, 1)]], [False, False])
+        self.assertFalse(eng.select_stage(1, 7))
+        self.assertEqual(eng.scrolled, [-1, 1])
+
+    def test_stops_at_edge_after_sweeping(self):
+        """已经滚过一段、然后滚不动 = 到底了，别再来回滚。"""
+        eng = self._eng([[(1, 1)]], [True, True, False])
+        logs = []
+        eng._log = lambda t, tag="info": logs.append(t)
+        self.assertFalse(eng.select_stage(1, 7))
+        self.assertEqual(eng.scrolled, [-1, -1, -1])
+        self.assertTrue(any("滚到头" in t for t in logs), logs)
+
+    def test_thumb_diff_detects_movement(self):
+        """像素差判断：同一张图差 0，换一张明显不同的图要超过阈值。"""
+        a = fixture("portal_ch1_popup.png").convert("L").resize((64, 64))
+        b = fixture("portal_plague.png").convert("L").resize((64, 64))
+        self.assertEqual(engmod.Engine._thumb_diff(a, a), 0)
+        self.assertGreater(engmod.Engine._thumb_diff(a, b),
+                           engmod.Engine.THUMB_MOVED)
+
+
+class TestMapBox(unittest.TestCase):
+    """地图 OCR 框必须把面板底部包进去，否则 1-1 会被切掉认成「L-L」。"""
+
+    def test_box_reaches_bottom_stage(self):
+        for w, h in ((1212, 1115), (1920, 1032), (1600, 900)):
+            x0, y0, x1, y1 = engmod.Engine._map_box(w, h)
+            self.assertGreaterEqual(y1, int(h * 0.78), (w, h))
+            self.assertGreater(x1, x0)
+            self.assertGreater(y1, y0)
+
+    def test_box_covers_bottom_row_with_margin(self):
+        """最后一关（约 0.71h）离框底至少留 50px，OCR 才不会啃到边。"""
+        w, h = 1212, 1115
+        _x0, _y0, _x1, y1 = engmod.Engine._map_box(w, h)
+        self.assertGreater(y1 - int(h * 0.71), 50)
+
+    def test_parse_stage_survives_ocr_confusables(self):
+        """关卡号字体细，OCR 把「1-1」认成「L-L」也要能救回来。"""
+        p = engmod.Engine._parse_stage
+        self.assertEqual(p("[L-L]"), (1, 1))
+        self.assertEqual(p("I-I"), (1, 1))
+        self.assertEqual(p("[1-7】]"), (1, 7))
+        self.assertEqual(p("3—10"), (3, 10))
+        self.assertIsNone(p("第1章"))
+        self.assertIsNone(p("LV.90"))
+        self.assertIsNone(p("折磨瘟疫之地"))
+
+    def _map_img(self, node_fill):
+        from PIL import Image, ImageDraw
+        img = Image.new("RGB", (320, 260), (200, 182, 140))
+        d = ImageDraw.Draw(img)
+        d.ellipse((84, 74, 116, 106), fill=node_fill,
+                  outline=(70, 50, 30), width=3)
+        return img
+
+    def test_click_point_lands_on_node_circle(self):
+        """点的是文字左边那个圆点，不是文字本身。"""
+        eng = make_engine(fixture("portal_ch1_popup.png"))
+        it = {"cx": 175, "cy": 90, "x0": 165, "y0": 78, "x1": 205, "y1": 102}
+        x, y = eng._stage_click_point(self._map_img((250, 246, 236)), it)
+        self.assertLessEqual(abs(x - 100), 6, (x, y))
+        self.assertEqual(y, 90)
+
+    def test_click_point_works_for_red_node(self):
+        """1-10 的节点是红的，不能只认白色。"""
+        eng = make_engine(fixture("portal_ch1_popup.png"))
+        it = {"cx": 175, "cy": 90, "x0": 165, "y0": 78, "x1": 205, "y1": 102}
+        x, _ = eng._stage_click_point(self._map_img((200, 40, 40)), it)
+        self.assertLessEqual(abs(x - 100), 6, x)
+
+    def test_click_point_falls_back_left_of_text(self):
+        """带子里什么都没有时，退回「文字左边一点」，至少别点在文字上。"""
+        eng = make_engine(fixture("portal_ch1_popup.png"))
+        from PIL import Image
+        it = {"cx": 175, "cy": 90, "x0": 165, "y0": 78, "x1": 205, "y1": 102}
+        x, y = eng._stage_click_point(
+            Image.new("RGB", (320, 260), (200, 182, 140)), it)
+        self.assertLess(x, 165)
+        self.assertEqual(y, 90)
+
+    def test_labels_ignore_noise(self):
+        eng = make_engine(fixture("portal_ch1_popup.png"))
+        items = [{"cx": 1, "cy": 1, "text": t}
+                 for t in ("第1章", "H", "折磨瘟疫之地", "进入", "LV.90")]
+        self.assertEqual(eng._labels_from(items), {})
+
+    def test_labels_read_bottom_stage(self):
+        eng = make_engine(fixture("portal_ch1_popup.png"))
+        items = [{"cx": 1044, "cy": 792, "text": "(1-1)"},
+                 {"cx": 1077, "cy": 759, "text": "[1-2]"}]
+        labels = eng._labels_from(items)
+        self.assertIn((1, 1), labels)
+        self.assertIn((1, 2), labels)
+
+    def test_thumb_uses_same_box(self):
+        """缩略图必须和 OCR 用同一块地图，否则「动没动」判的不是同一张图。"""
+        eng = make_engine(fixture("portal_ch1_popup.png"))
+        img = fixture("portal_ch1_popup.png")
+        w, h = img.size
+        box = engmod.Engine._map_box(w, h)
+        expected = img.crop(box).resize((64, 64)).convert("L")
+        self.assertEqual(list(eng._map_thumb(img).getdata()),
+                         list(expected.getdata()))
 
 
 class TestChests(unittest.TestCase):
