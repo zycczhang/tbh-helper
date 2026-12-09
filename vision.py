@@ -188,13 +188,21 @@ def ocr_items(img, box=None):
 
 
 # ------------------------------------------------------------------ 宝箱
-def find_chests(img, y0_ratio=0.70, y1_ratio=0.98,
-                min_w=50, max_w=110, min_density=8):
-    """在战斗画面下方找宝箱。
+def find_chests(img, y0_ratio=0.70, y1_ratio=0.86,
+                min_w=50, max_w=110, min_density=8,
+                min_h=40, row_fill=0.88):
+    """在战斗画面**上方**找宝箱。
 
     宝箱特征：白/浅灰描边的方框（约 70x50），框里是深色图标。
     用「浅色低饱和像素在竖直方向成列」来找，比模板匹配快一个数量级，
     而且不受图标内容（不同掉落物）影响。
+
+    战斗画面（角色、血条、剑光、伤害数字）固定在窗口最下面一条，
+    从 y≈0.86 开始；宝箱掉在它上面（实测 y≈0.835），所以**只扫到 0.86 为止**，
+    战斗画面里的白斑根本不会进入识别。
+
+    另外要求有一条**几乎铺满整个宽度的白色横边**（宝箱的上下边），
+    剑光、伤害数字这类白斑是斜的/碎的，没有这样的横边。
 
     返回 [(cx, cy, w, h), ...]。
     """
@@ -239,9 +247,13 @@ def find_chests(img, y0_ratio=0.70, y1_ratio=0.98,
             segs.append((s, len(on)))
         for ry0, ry1 in segs:
             hh = ry1 - ry0
-            if 30 <= hh <= 75:
-                out.append(((x0 + x1) // 2, y0 + (ry0 + ry1) // 2, ww, hh))
-                break
+            if not (min_h <= hh <= 75):
+                continue
+            # 白色横边几乎占满整行宽度才算宝箱（剑光/数字没有这种边）
+            if light[ry0:ry1, x0:x1].sum(axis=1).max() < ww * row_fill:
+                continue
+            out.append(((x0 + x1) // 2, y0 + (ry0 + ry1) // 2, ww, hh))
+            break
     return out
 
 

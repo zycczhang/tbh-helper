@@ -169,6 +169,23 @@ class TestNavigation(unittest.TestCase):
         self.assertLess(y, 676)          # 还在文字上方
         self.assertGreater(y, 676 - 50)  # 但比 50px 低，落在旗子上
 
+    def test_start_plague_keeps_portal_open(self):
+        """回瘟疫后传送门留着，污染度实时看得到。"""
+        eng = make_engine(fixture("portal_plague.png"))
+        eng.open_portal = lambda: True
+        eng.select_difficulty = lambda n: True
+        eng.select_tab = lambda n: True
+        eng.set_plague_strength = lambda n: True
+        eng._click_at = lambda x, y, why="": True
+        eng._pause = lambda *a, **k: None
+        eng._map_items = lambda: (None,
+                                  [{"cx": 1008, "cy": 676,
+                                    "text": "折磨瘟疫之地"}], None)
+        closed = []
+        eng.close_panels = lambda: closed.append(1)
+        self.assertTrue(eng.start_plague_level())
+        self.assertEqual(closed, [])
+
 
 class TestChests(unittest.TestCase):
     def test_two_chests(self):
@@ -187,6 +204,14 @@ class TestChests(unittest.TestCase):
         """面板开着时只点面板下方那条带子，宝箱还是找得到。"""
         found = vision.find_chests(fixture("portal_plague.png"), y0_ratio=0.81)
         self.assertEqual(len(found), 1, found)
+
+    def test_sword_slash_is_not_a_chest(self):
+        """剑光白斑不是宝箱：实测会把下面那条亮斜线当成箱子点。"""
+        self.assertEqual(vision.find_chests(fixture("battle_slash.png")), [])
+
+    def test_damage_number_is_not_a_chest(self):
+        """伤害数字的白字也不是宝箱。"""
+        self.assertEqual(vision.find_chests(fixture("battle_no_menu.png")), [])
 
     def test_watch_chests_keeps_panel_open(self):
         eng = make_engine(fixture("portal_plague.png"))

@@ -497,7 +497,8 @@ class Engine(threading.Thread):
         else:
             self.log("没找到瘟疫节点", "warn")
             return False
-        self.close_panels()
+        # 传送门留着不关：面板开着战斗照常跑，底部/左上角污染度实时更新
+        self.log("传送门留着开，污染度实时可见", "dim")
         self._farming = False
         return True
 
@@ -660,8 +661,9 @@ class Engine(threading.Thread):
         ch = self.cfg["chest"]
         if not ch.get("enabled", True):
             return 0
-        # 传送门 / 魔方开着时只点面板下方那条战斗带里的宝箱，
-        # 免得把面板里的东西当成宝箱点掉
+        # 宝箱只在战斗画面上方那条带子里找：
+        # 面板开着时从面板下方开始（免得把面板里的东西当成宝箱），
+        # 到 y=0.86 为止（再往下就是战斗画面，不参与识别）
         y0 = 0.81 if panel_open else 0.70
         found = vision.find_chests(img, y0_ratio=y0,
                                    min_w=int(ch.get("min_w", 50)),

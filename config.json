@@ -14,8 +14,8 @@
     "menu_key": "TAB"
   },
   "pollution": {
-    "low": 400,
-    "return": 380,
+    "low": 320,
+    "return": 360,
     "read_every": 30.0,
     "min_confidence": 0.45
   },
