@@ -1,0 +1,52 @@
+{
+  "app": {
+    "name": "TBH小助手",
+    "version": "0.1.0"
+  },
+  "game": {
+    "title_keywords": [
+      "Task Bar Hero",
+      "TBH",
+      "塔斯克巴"
+    ],
+    "click_delay": 0.7,
+    "ui_delay": 1.2
+  },
+  "pollution": {
+    "low": 200,
+    "return": 400,
+    "region": null,
+    "read_every": 5.0,
+    "min_confidence": 0.55
+  },
+  "corrupt": {
+    "rarities": [
+      "灰",
+      "白",
+      "绿"
+    ],
+    "level_cap": 20,
+    "mode": "click",
+    "rounds": 1
+  },
+  "fallback": {
+    "chapter": "第2章",
+    "stage": "2-4",
+    "retry_every": 600
+  },
+  "safety": {
+    "dry_run": true,
+    "max_hours": 8.0
+  },
+  "hotkeys": {
+    "pause": "F10",
+    "stop": "F9"
+  },
+  "anchors": {},
+  "window": {
+    "width": 386,
+    "height": 780,
+    "topmost": true,
+    "opacity": 0.96
+  }
+}
