@@ -68,7 +68,6 @@ class Engine(threading.Thread):
         self.stop_event = threading.Event()
         self.pause_event = threading.Event()
 
-        self._dry = bool(cfg["safety"]["dry_run"])
         self._speed = 1.0              # 固定等待的倍率：自检时调小
         self._farming = False          # 现在是不是在刷装备关卡里
         self._last_pollution = None
@@ -91,10 +90,7 @@ class Engine(threading.Thread):
 
     def _click_at(self, x, y, why=""):
         """按客户区绝对坐标点击。"""
-        prefix = "[演练] " if self._dry else ""
-        self.log("%s点击 %s (%d,%d)" % (prefix, why, x, y), "act")
-        if self._dry:
-            return True
+        self.log("点击 %s (%d,%d)" % (why, x, y), "act")
         if not self._foreground():
             return False
         winapi.click(self.hwnd, int(x), int(y))
@@ -103,10 +99,7 @@ class Engine(threading.Thread):
 
     def _right_click_at(self, x, y, why=""):
         """右键：魔方九宫格里把装备退回背包。"""
-        prefix = "[演练] " if self._dry else ""
-        self.log("%s右键 %s (%d,%d)" % (prefix, why, x, y), "act")
-        if self._dry:
-            return True
+        self.log("右键 %s (%d,%d)" % (why, x, y), "act")
         if not self._foreground():
             return False
         winapi.click(self.hwnd, int(x), int(y), button="right")
@@ -118,8 +111,6 @@ class Engine(threading.Thread):
         return self._click_at(int(rx * w), int(ry * h), why)
 
     def _esc(self):
-        if self._dry:
-            return
         # Esc 同样只发给有键盘焦点的窗口，先抢焦点（不点鼠标，避免误触弹窗）
         winapi.focus_window(self.hwnd)
         winapi.user32.keybd_event(0x1B, 0, 0, 0)
@@ -128,9 +119,7 @@ class Engine(threading.Thread):
 
     def _wheel(self, notches):
         """滚轮：负数是向下滚（看到更靠上的关卡节点）。"""
-        if self._dry:
-            self.log("[演练] 滚动地图 %+d" % notches, "act")
-            return
+        self.log("滚动地图 %+d" % notches, "dim")
         for _ in range(abs(notches)):
             winapi.user32.mouse_event(0x0800, 0, 0, -120 if notches < 0 else 120, 0)
             time.sleep(0.10)
@@ -262,16 +251,12 @@ class Engine(threading.Thread):
         弹窗开着 → 不点，免得误触地图 / 按钮，只抢焦点。
         """
         if self.identify(self._capture()) != "battle":
-            if not self._dry:
-                winapi.focus_window(self.hwnd)
+            winapi.focus_window(self.hwnd)
             return False
 
         w, h = winapi.client_size(self.hwnd)
         x, y = int(w * 0.35), int(h * 0.92)
-        self.log("%s点一下战斗画面拿焦点 (%d,%d)"
-                 % ("[演练] " if self._dry else "", x, y), "act")
-        if self._dry:
-            return True
+        self.log("点一下战斗画面拿焦点 (%d,%d)" % (x, y), "act")
         winapi.to_foreground(self.hwnd)
         winapi.click(self.hwnd, x, y)
         self._pause(float(self.cfg["game"]["click_delay"]) * 0.6)
@@ -285,8 +270,6 @@ class Engine(threading.Thread):
         self._focus_game()
         self.log("按 Tab 打开菜单", "act")
         self._press_menu_key()
-        if self._dry:
-            return True
         # 不干等：轮询菜单，出现就立刻返回
         return self._poll_until(self._menu_visible, 2.0, interval=0.2)
 
@@ -303,8 +286,6 @@ class Engine(threading.Thread):
                 self.close_panels()          # Esc 关弹窗（顺带把菜单关了）
             self._ensure_menu()
             self._click_ratio(ui[btn_key], ui["menu_button_y"], title + "按钮")
-            if self._dry:
-                return True
             # 轮询标题条：面板一出来就返回，不干等 ui_delay
             wait = float(self.cfg["game"]["ui_delay"]) * 1.8
             if self._poll_until(
@@ -359,8 +340,6 @@ class Engine(threading.Thread):
 
         self._click_at(cur["cx"], cur["cy"], "难度下拉")
         self._pause(0.6)
-        if self._dry:
-            return True
 
         img = self._capture()
         list_box = (int(w * 0.72), int(h * 0.345), int(w * 0.96), int(h * 0.51))
@@ -542,8 +521,6 @@ class Engine(threading.Thread):
 
         self._click_at(cur["cx"], cur["cy"], "模式下拉")
         self._pause(0.6)
-        if self._dry:
-            return True
         img = self._capture()
         w, h = img.size
         box = (int(w * 0.66), int(h * 0.345), int(w * 0.98), int(h * 0.63))
@@ -688,8 +665,7 @@ class Engine(threading.Thread):
         if not found:
             return 0
         for cx, cy, ww, hh in found:
-            self.log("%s宝箱 %d,%d (%dx%d)" % ("[演练] " if self._dry else "",
-                                              cx, cy, ww, hh), "act")
+            self.log("宝箱 %d,%d (%dx%d)" % (cx, cy, ww, hh), "act")
             self._click_at(cx, cy, "宝箱")
         self._pause(0.5)
         if not panel_open:
@@ -727,11 +703,7 @@ class Engine(threading.Thread):
             return False
 
         results = []
-        dry_backup = self._dry
         speed_backup = self._speed
-        if dry_backup:
-            self.log("自检：演练模式也会真实点击，结束再恢复（不点确认腐蚀、不进关卡）", "dim")
-        self._dry = False
         self._speed = 0.3                    # 界面切换的固定等待缩到 30%
         self.stop_event.clear()
 
@@ -880,7 +852,6 @@ class Engine(threading.Thread):
             try:
                 self.close_panels()
             finally:
-                self._dry = dry_backup
                 self._speed = speed_backup
             self.state(STATE_IDLE)
 

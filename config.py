@@ -74,7 +74,6 @@ DEFAULT = {
         "retry_every": 600,        # 退守后每隔多久试一次腐蚀（秒）
     },
     "safety": {
-        "dry_run": True,
         "max_hours": 8.0,
     },
     "hotkeys": {

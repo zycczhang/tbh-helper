@@ -13,7 +13,6 @@ import queue
 import threading
 import time
 import tkinter as tk
-from tkinter import messagebox
 
 import config as cfgmod
 import engine as engmod
@@ -136,8 +135,7 @@ class App(tk.Tk):
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.after(100, self._drain)
         self.after(500, self._tick)
-        self.log("就绪。打开游戏后点「开始」即可自动挂机。", "dim")
-        self.after(500, self.self_check)
+        self.log("就绪。可先点「自检」检查界面，再点「开始」自动挂机。", "dim")
 
     # ================================================================ UI
     def _build_ui(self):
@@ -169,8 +167,7 @@ class App(tk.Tk):
         # 工具条先占住底部，避免内容多时被挤出窗口
         tools = tk.Frame(self, bg=BG)
         tools.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
-        for text, cmd in (("自检", self.self_check), ("试读", self.test_read),
-                          ("配置", self.open_config)):
+        for text, cmd in (("自检", self.self_check), ("配置", self.open_config)):
             tk.Button(tools, text=text, command=cmd, bg=CARD2, fg=INK2,
                       activebackground=LINE, activeforeground=INK,
                       font=F_TINY, relief="flat", bd=0, padx=6, pady=5,
@@ -248,9 +245,6 @@ class App(tk.Tk):
         opt.pack(fill="x", pady=(8, 0))
         self.chest_var = tk.BooleanVar(value=bool(self.cfg["chest"]["enabled"]))
         self._check(opt, "自动开宝箱", self.chest_var, self._sync_chest).pack(side="left")
-        self.dry_var = tk.BooleanVar(value=bool(self.cfg["safety"]["dry_run"]))
-        self._check(opt, "演练模式", self.dry_var, self._sync_dry).pack(side="left",
-                                                                     padx=(16, 0))
 
         # ---- 腐蚀规则
         cr = tk.Frame(body, bg=BG)
@@ -390,10 +384,6 @@ class App(tk.Tk):
 
     def _sync_chest(self):
         self.cfg["chest"]["enabled"] = bool(self.chest_var.get())
-        self._save()
-
-    def _sync_dry(self):
-        self.cfg["safety"]["dry_run"] = bool(self.dry_var.get())
         self._save()
 
     def _save(self):
@@ -541,8 +531,7 @@ class App(tk.Tk):
         self.running = True
         self.btn_go.configure(text="暂停  F10")
         self.dot.configure(fg=JADE)
-        mode = "演练" if self.cfg["safety"]["dry_run"] else "实跑"
-        self.log("开始（%s）" % mode, "ok")
+        self.log("开始", "ok")
 
     def stop_run(self):
         if self.engine:
@@ -557,13 +546,7 @@ class App(tk.Tk):
         winapi.release_mouse()
         self.log("已停止", "warn")
 
-    # ================================================================ 自检 / 试读
-    def _game_hwnd(self):
-        hwnd = winapi.find_game(self.cfg["game"]["title_keywords"])
-        if not hwnd:
-            messagebox.showerror("找不到游戏", "先把游戏窗口打开。")
-        return hwnd
-
+    # ================================================================ 自检
     def self_check(self):
         """流水线自检：真实点一遍界面，每一步都验证。
 
@@ -594,29 +577,6 @@ class App(tk.Tk):
             self.log("自检出错：%s" % e, "err")
         finally:
             self._checking = False
-
-    def test_read(self):
-        hwnd = self._game_hwnd()
-        if not hwnd:
-            return
-        threading.Thread(target=self._test_read_worker, args=(hwnd,),
-                         daemon=True).start()
-
-    def _test_read_worker(self, hwnd):
-        try:
-            img = winapi.capture(hwnd)
-        except Exception as e:
-            self.log("抓图失败：%s" % e, "err")
-            return
-        probe = engmod.Engine(self.cfg, self.digits, self.log, lambda s: None)
-        probe.hwnd = hwnd
-        ui = probe.identify(img)
-        p = probe.read_pollution(img, ui)
-        if p is not None:
-            self.q.put(("pollution", p))
-            self.log("试读：界面 %s，污染度 %d" % (ui, p), "ok")
-        else:
-            self.log("试读：界面 %s，读不出污染度" % ui, "warn")
 
     def open_config(self):
         path = cfgmod.CONFIG_PATH

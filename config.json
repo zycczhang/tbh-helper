@@ -58,7 +58,6 @@
     "retry_every": 600
   },
   "safety": {
-    "dry_run": false,
     "max_hours": 8.0
   },
   "hotkeys": {
