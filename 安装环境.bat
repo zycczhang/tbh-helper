@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-setlocal
+title TBH小助手 - 安装环境
 cd /d "%~dp0"
 
 echo ============================================
@@ -8,28 +8,27 @@ echo   TBH Assistant - setup virtual environment
 echo ============================================
 echo.
 
-if exist ".venv\Scripts\python.exe" (
-    echo [1/3] .venv already exists, reuse it.
-) else (
-    echo [1/3] creating .venv ...
-    where py >nul 2>nul
-    if %errorlevel%==0 (
-        py -3.12 -m venv .venv 2>nul
-        if not exist ".venv\Scripts\python.exe" py -3.11 -m venv .venv 2>nul
-        if not exist ".venv\Scripts\python.exe" py -3 -m venv .venv 2>nul
-    ) else (
-        python -m venv .venv
-    )
-)
+if exist ".venv\Scripts\python.exe" goto REUSE
 
-if not exist ".venv\Scripts\python.exe" (
-    echo.
-    echo [FAILED] could not create .venv
-    echo Please install Python 3.10+ and make sure "python" or "py" works in cmd.
-    pause
-    exit /b 1
-)
+echo [1/3] creating .venv ...
+where py >nul 2>nul
+if errorlevel 1 goto MAKEPY
+py -3.12 -m venv .venv 2>nul
+if exist ".venv\Scripts\python.exe" goto MADE
+py -3.11 -m venv .venv 2>nul
+if exist ".venv\Scripts\python.exe" goto MADE
+py -3 -m venv .venv 2>nul
+goto MADE
+:MAKEPY
+python -m venv .venv
+:MADE
+if not exist ".venv\Scripts\python.exe" goto NOVENV
+goto INSTALL
 
+:REUSE
+echo [1/3] .venv already exists, reuse it.
+
+:INSTALL
 echo [2/3] upgrading pip ...
 ".venv\Scripts\python.exe" -m pip install --upgrade pip
 
@@ -43,3 +42,11 @@ echo.
 echo.
 echo Done. Now run 启动.bat
 pause
+exit /b 0
+
+:NOVENV
+echo.
+echo [FAILED] could not create .venv
+echo Please install Python 3.10+ and make sure "python" or "py" works in cmd.
+pause
+exit /b 1

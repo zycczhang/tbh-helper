@@ -1,38 +1,55 @@
 # -*- coding: utf-8 -*-
 """
-engine.py —— 干活的那个循环
+engine.py —— 全自动主循环（基于 OCR 的界面导航）
 
-循环很简单，只有三条判断：
+所有点击位置都在**运行时**从截图里找（OCR 文字 + 像素特征），
+不依赖硬编码坐标，换了窗口大小 / 分辨率也不会点偏。
 
-    读到污染度 P
-      P < 补货线   → 去方块里腐蚀一轮
-                     腐蚀完 P 没涨=没料了 → 去退守关卡刷装备
-      P >= 返场线  → 回瘟疫本
-      其他         → 等一会再读
+识别到的界面：
+    portal  传送门（选图）
+    cube    魔方（腐蚀 / 炼金）
+    battle  战斗 / 主界面
 
-其实游戏自己会重复同一关，所以"刷"这一层不用我们管，
-程序真正要做的只有：看数字、补货、换图。
+流程：
+    战斗中：自动点掉队伍上方掉下来的宝箱
+    每 read_every 秒开一次传送门读污染度：
+        P < 腐蚀线   → 开魔方腐蚀；没装备可腐蚀 → 去刷装备关卡
+        P ≥ 返场线   → 回瘟疫关卡打瘟疫
+        其余        → 关掉弹窗继续挂机
 """
 
-import os
+import re
 import threading
 import time
 
-import numpy as np
-from PIL import Image
-
-import config as cfgmod
 import vision
 import winapi
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
+# 界面上的固定文案
+DIFFS = ("普通", "噩梦", "地狱", "折磨")
+PLAGUE_DIFFS = ("噩梦", "地狱", "折磨")
+CUBE_MODES = ("合成", "炼金术", "腐蚀", "制作", "装饰",
+              "雕刻", "铭文", "移除", "供奉", "调谐")
+
+# 装备稀有度（魔方九宫格外框颜色）
+RARITIES = ("灰", "绿", "蓝", "金", "红")
+
+# 魔方九宫格：相对「自动填充」文字中心的偏移（1212×1115 实测）
+CUBE_SLOT_DX = (12, 62, 112)          # 3 列中心 x
+CUBE_SLOT_DY = (-178, -126, -74)      # 3 行中心 y
+CUBE_SLOT_HW = 21                     # 单格半宽
+CUBE_SLOT_HH = 23                     # 单格半高
+CUBE_CONFIRM_DX = 136                 # 「腐蚀」按钮在自动填充右边约 136px
 
 STATE_IDLE = "空闲"
 STATE_WATCH = "监控中"
+STATE_NAV = "导航"
 STATE_CORRUPT = "腐蚀"
-STATE_FALLBACK = "退守"
+STATE_FARM = "刷装备"
 STATE_PLAGUE = "瘟疫本"
 STATE_PAUSED = "已暂停"
+
+MATCH_MIN = 0.68
 
 
 class EngineError(Exception):
@@ -51,35 +68,18 @@ class Engine(threading.Thread):
         self.stop_event = threading.Event()
         self.pause_event = threading.Event()
 
-        self._tpl_cache = {}
         self._dry = bool(cfg["safety"]["dry_run"])
+        self._speed = 1.0              # 固定等待的倍率：自检时调小
+        self._farming = False          # 现在是不是在刷装备关卡里
         self._last_pollution = None
+        self._last_img = None
 
-    # ------------------------------------------------------------ 工具
+    # ============================================================ 基础
     def log(self, text, tag="info"):
         self._log(text, tag)
 
     def state(self, s):
         self._on_state(s)
-
-    def _anchor(self, name):
-        a = self.cfg.get("anchors", {}).get(name)
-        if not a or a.get("x") is None:
-            raise EngineError("还没标定「%s」，先点界面上的「标定」" % name)
-        return a
-
-    def _tpl(self, name):
-        if name in self._tpl_cache:
-            return self._tpl_cache[name]
-        a = self._anchor(name)
-        path = a.get("tpl")
-        if not path:
-            self._tpl_cache[name] = None
-            return None
-        full = path if os.path.isabs(path) else os.path.join(ROOT, path)
-        img = Image.open(full).convert("RGB") if os.path.exists(full) else None
-        self._tpl_cache[name] = img
-        return img
 
     def _foreground(self):
         if winapi.is_foreground(self.hwnd):
@@ -89,130 +89,814 @@ class Engine(threading.Thread):
             self.log("顶不到前台，可能被别的窗口挡着", "warn")
         return ok
 
-    def _click(self, name, why=""):
-        a = self._anchor(name)
-        label = "[演练] " if self._dry else ""
-        self.log("%s点击 %s %s" % (label, name, why), "act")
+    def _click_at(self, x, y, why=""):
+        """按客户区绝对坐标点击。"""
+        prefix = "[演练] " if self._dry else ""
+        self.log("%s点击 %s (%d,%d)" % (prefix, why, x, y), "act")
         if self._dry:
             return True
         if not self._foreground():
             return False
-        winapi.click(self.hwnd, a["x"], a["y"])
-        time.sleep(float(self.cfg["game"]["click_delay"]))
+        winapi.click(self.hwnd, int(x), int(y))
+        self._pause(float(self.cfg["game"]["click_delay"]))
         return True
 
+    def _right_click_at(self, x, y, why=""):
+        """右键：魔方九宫格里把装备退回背包。"""
+        prefix = "[演练] " if self._dry else ""
+        self.log("%s右键 %s (%d,%d)" % (prefix, why, x, y), "act")
+        if self._dry:
+            return True
+        if not self._foreground():
+            return False
+        winapi.click(self.hwnd, int(x), int(y), button="right")
+        self._pause(float(self.cfg["game"]["click_delay"]))
+        return True
+
+    def _click_ratio(self, rx, ry, why=""):
+        w, h = winapi.client_size(self.hwnd)
+        return self._click_at(int(rx * w), int(ry * h), why)
+
+    def _esc(self):
+        if self._dry:
+            return
+        # Esc 同样只发给有键盘焦点的窗口，先抢焦点（不点鼠标，避免误触弹窗）
+        winapi.focus_window(self.hwnd)
+        winapi.user32.keybd_event(0x1B, 0, 0, 0)
+        time.sleep(0.04)
+        winapi.user32.keybd_event(0x1B, 0, 2, 0)
+
+    def _wheel(self, notches):
+        """滚轮：负数是向下滚（看到更靠上的关卡节点）。"""
+        if self._dry:
+            self.log("[演练] 滚动地图 %+d" % notches, "act")
+            return
+        for _ in range(abs(notches)):
+            winapi.user32.mouse_event(0x0800, 0, 0, -120 if notches < 0 else 120, 0)
+            time.sleep(0.10)
+
     def _wait(self, seconds):
-        """可被停止打断的等待。"""
         end = time.time() + seconds
         while time.time() < end:
             if self.stop_event.is_set():
                 return False
             if self.pause_event.is_set():
                 return True
-            time.sleep(0.15)
+            time.sleep(0.12)
         return True
 
-    # ------------------------------------------------------------ 读污染度
-    def read_pollution(self, img=None):
-        box = self.cfg["pollution"].get("region")
-        if not box:
-            self.log("还没圈定污染度的数字区域", "warn")
-            return None
-        if img is None:
-            try:
-                img = winapi.capture(self.hwnd)
-            except Exception as e:
-                self.log("抓图失败：%s" % e, "warn")
-                return None
-        crop = vision.region(img, box)
-        text, conf = self.digits.read(crop)
-        if not text or set(text) - set("0123456789"):
-            return None
-        if conf < float(self.cfg["pollution"]["min_confidence"]):
-            self.log("污染度读不准（%s，置信 %.2f）" % (text, conf), "warn")
-            return None
-        self._last_pollution = int(text)
-        return int(text)
+    def _pause(self, seconds):
+        """界面切换的固定等待；自检时 _speed < 1，会整体缩短。"""
+        return self._wait(max(0.0, float(seconds) * self._speed))
 
-    # ------------------------------------------------------------ 动作
-    def enter_plague(self):
-        self.state(STATE_PLAGUE)
-        return self._click("plague_enter", "→ 进瘟疫本")
-
-    def enter_fallback(self):
-        self.state(STATE_FALLBACK)
-        fb = self.cfg["fallback"]
-        self.log("断粮了，转去 %s %s 刷装备" % (fb["chapter"], fb["stage"]), "warn")
-        return self._click("fallback_entry", "→ 退守关卡")
-
-    def corrupt_once(self):
-        """
-        走一遍腐蚀流程，返回污染度变化量。
-        变化量 <= 0 就说明没料可腐蚀了。
-        """
-        self.state(STATE_CORRUPT)
-        before = self.read_pollution()
-        if before is None:
-            return None
-
-        ok = self._click("cube_button", "打开方块")
-        if not ok:
-            return None
-        self._wait(float(self.cfg["game"]["ui_delay"]))
-
-        self._click("cube_tab_corrupt", "切到腐蚀页")
-        self._wait(0.6)
-
-        rounds = max(1, int(self.cfg["corrupt"].get("rounds", 1)))
-        for i in range(rounds):
+    def _poll_until(self, fn, timeout, interval=0.2):
+        """轮询直到条件成立，成立就立刻返回，不再干等固定时间。"""
+        end = time.time() + float(timeout)
+        while True:
             if self.stop_event.is_set():
-                break
-            self._click("cube_confirm", "确认腐蚀")
-            self._wait(1.0)
+                return False
+            try:
+                if fn():
+                    return True
+            except Exception:
+                pass
+            left = end - time.time()
+            if left <= 0:
+                return False
+            time.sleep(min(interval, left))
 
-        # 关掉方块界面：有标定关按钮就点，没有就按 Esc
-        close = self.cfg.get("anchors", {}).get("cube_close")
-        if close and close.get("x") is not None and not self._dry:
-            self._click("cube_close", "关闭方块")
-        elif not self._dry:
-            self._foreground()
-            self.press_key(0x1B)      # ESC
-        self._wait(1.0)
+    # ============================================================ 抓图 / 识别
+    def _capture(self):
+        img = winapi.capture(self.hwnd)
+        self._last_img = img
+        return img
 
-        after = self.read_pollution()
-        if after is None or before is None:
+    def _ocr(self, img, box=None):
+        if img is None:
+            img = self._last_img
+        items = vision.ocr_items(img, box)
+        if not items and not getattr(self, "_ocr_warned", False) \
+                and vision.get_ocr() is None:
+            self._ocr_warned = True
+            self.log("OCR 不可用，检查 rapidocr-onnxruntime 是否装好", "err")
+        return items
+
+    def identify(self, img):
+        """只看标题条判断当前在哪个弹窗。"""
+        w, h = img.size
+        box = (int(w * 0.28), int(h * 0.250), w, int(h * 0.335))
+        texts = "".join(i["text"].replace(" ", "") for i in self._ocr(img, box))
+        if "传送门" in texts:
+            return "portal"
+        if "魔方" in texts:
+            return "cube"
+        if "仓库" in texts:
+            return "warehouse"
+        return "battle"
+
+    def read_pollution(self, img=None, ui=None):
+        """传送门底部紫条 / 魔方左上角小紫框里的污染度。"""
+        if img is None:
+            img = self._capture()
+        if ui is None:
+            ui = self.identify(img)
+        w, h = img.size
+
+        min_conf = float(self.cfg["pollution"].get("min_confidence", 0.45))
+
+        if ui == "portal":
+            items = self._ocr(img, (int(w * 0.66), int(h * 0.690),
+                                    int(w * 0.998), int(h * 0.740)))
+            for it in items:
+                m = re.search(r"(\d+)\s*/\s*(\d+)", it["text"])
+                if m and it["score"] >= min_conf:
+                    self._last_pollution = int(m.group(1))
+                    return int(m.group(1))
             return None
-        d = after - before
-        self.log("腐蚀一轮：%d → %d（%+d）" % (before, after, d), "ok")
-        return d
 
-    def press_key(self, vk, up=True):
-        import ctypes
+        if ui == "cube":
+            # 数字在魔方窗口左上角、标题栏上方；框放宽一点，防止第一位被切
+            items = self._ocr(img, (int(w * 0.695), int(h * 0.243),
+                                    int(w * 0.860), int(h * 0.286)))
+            for it in items:
+                m = re.search(r"(\d{2,5})", it["text"])
+                if m and it["score"] >= min_conf:
+                    self._last_pollution = int(m.group(1))
+                    return int(m.group(1))
+            return None
+        return None
+
+    # ============================================================ 打开 / 关闭弹窗
+    def _press_menu_key(self):
+        from hotkeys import vk_of
+        vk = vk_of(self.cfg["game"].get("menu_key", "TAB")) or 0x09
         winapi.user32.keybd_event(vk, 0, 0, 0)
-        time.sleep(0.03)
+        time.sleep(0.04)
         winapi.user32.keybd_event(vk, 0, 2, 0)
 
-    def open_chests(self, img=None):
-        """看到蓝箱就点。没标定就跳过。"""
-        tpl = None
-        try:
-            tpl = self._tpl("chest_blue")
-        except EngineError:
-            return 0
-        if tpl is None:
-            return 0
-        if img is None:
-            img = winapi.capture(self.hwnd)
-        score, x, y = vision.find(img, tpl, min_score=0.78)
-        if x is None:
-            return 0
-        self.log("看到蓝箱（%.2f）" % score, "act")
-        if not self._dry and self._foreground():
-            winapi.click(self.hwnd, x, y)
-            time.sleep(float(self.cfg["game"]["click_delay"]))
-        return 1
+    def close_panels(self):
+        """Esc 关掉当前弹窗（这个游戏里 Esc 连底部菜单一起关）。"""
+        self._esc()
+        # 关弹窗是"必须等完"的状态变化，不跟自检一起加速
+        self._wait(0.5)
 
-    # ------------------------------------------------------------ 主循环
+    def _menu_visible(self, img=None):
+        """底部菜单栏（背包 / 编队 那一排）是不是开着。
+
+        Tab 是开关式的：关着按一下打开，开着再按一下就关掉，
+        所以按 Tab 之前必须先看一眼，不能盲按。
+        """
+        if img is None:
+            img = self._capture()
+        w, h = img.size
+        box = (int(w * 0.30), int(h * 0.60), int(w * 0.72), int(h * 0.73))
+        texts = "".join(i["text"].replace(" ", "") for i in self._ocr(img, box))
+        return ("背包" in texts) or ("编队" in texts)
+
+    def _focus_game(self):
+        """把键盘焦点真正交给游戏。
+
+        Tab / Esc 只发给「有键盘焦点」的窗口：光用 SetForegroundWindow 把窗口
+        顶到前台，焦点常常还在助手窗口上，按 Tab 就毫无反应。
+        战斗画面 → 鼠标点一下中下方空白处（最稳）；
+        弹窗开着 → 不点，免得误触地图 / 按钮，只抢焦点。
+        """
+        if self.identify(self._capture()) != "battle":
+            if not self._dry:
+                winapi.focus_window(self.hwnd)
+            return False
+
+        w, h = winapi.client_size(self.hwnd)
+        x, y = int(w * 0.35), int(h * 0.92)
+        self.log("%s点一下战斗画面拿焦点 (%d,%d)"
+                 % ("[演练] " if self._dry else "", x, y), "act")
+        if self._dry:
+            return True
+        winapi.to_foreground(self.hwnd)
+        winapi.click(self.hwnd, x, y)
+        self._pause(float(self.cfg["game"]["click_delay"]) * 0.6)
+        return True
+
+    def _ensure_menu(self):
+        """确保菜单栏开着；返回菜单当前是否可见。"""
+        if self._menu_visible():
+            self.log("菜单已开，跳过 Tab", "dim")
+            return True
+        self._focus_game()
+        self.log("按 Tab 打开菜单", "act")
+        self._press_menu_key()
+        if self._dry:
+            return True
+        # 不干等：轮询菜单，出现就立刻返回
+        return self._poll_until(self._menu_visible, 2.0, interval=0.2)
+
+    def _open_panel(self, btn_key, title, state):
+        """打开传送门 / 魔方：有别的弹窗先 Esc，再按菜单状态决定 Tab，最后点按钮。"""
+        self.state(state)
+        cur = self.identify(self._capture())
+        if cur == title:
+            return True
+
+        ui = self.cfg["ui"]
+        for attempt in range(2):
+            if attempt == 0 and cur != "battle":
+                self.close_panels()          # Esc 关弹窗（顺带把菜单关了）
+            self._ensure_menu()
+            self._click_ratio(ui[btn_key], ui["menu_button_y"], title + "按钮")
+            if self._dry:
+                return True
+            # 轮询标题条：面板一出来就返回，不干等 ui_delay
+            wait = float(self.cfg["game"]["ui_delay"]) * 1.8
+            if self._poll_until(
+                    lambda: self.identify(self._capture()) == title,
+                    wait, interval=0.25):
+                return True
+            self.log("第 %d 次没打开%s" % (attempt + 1, title), "warn")
+        return False
+
+    def open_portal(self):
+        ok = self._open_panel("btn_portal_x", "portal", STATE_NAV)
+        if not ok:
+            self.log("没打开传送门", "warn")
+        return ok
+
+    def open_cube(self):
+        ok = self._open_panel("btn_cube_x", "cube", STATE_CORRUPT)
+        if not ok:
+            self.log("没打开魔方", "warn")
+        return ok
+
+    # ============================================================ 传送门导航
+    def _find_text(self, items, want, exact=True, min_y=None, max_y=None):
+        out = []
+        for it in items:
+            t = it["text"].replace(" ", "")
+            if (t == want) if exact else (want in t):
+                if min_y is not None and it["cy"] < min_y:
+                    continue
+                if max_y is not None and it["cy"] > max_y:
+                    continue
+                out.append(it)
+        out.sort(key=lambda i: i["cy"])
+        return out
+
+    def select_difficulty(self, name):
+        """点开难度下拉，选目标难度。"""
+        img = self._capture()
+        w, h = img.size
+        head_box = (int(w * 0.745), int(h * 0.328), int(w * 0.925), int(h * 0.365))
+        items = self._ocr(img, head_box)
+        cur = None
+        for it in items:
+            if it["text"].strip() in DIFFS:
+                cur = it
+                break
+        if cur is None:
+            self.log("没找到难度按钮", "warn")
+            return False
+        if cur["text"].strip() == name:
+            return True
+
+        self._click_at(cur["cx"], cur["cy"], "难度下拉")
+        self._pause(0.6)
+        if self._dry:
+            return True
+
+        img = self._capture()
+        list_box = (int(w * 0.72), int(h * 0.345), int(w * 0.96), int(h * 0.51))
+        items = self._ocr(img, list_box)
+        hits = [it for it in items
+                if it["text"].strip() == name and it["cy"] > cur["cy"] + 4]
+        if not hits:
+            self.log("难度下拉里没找到「%s」" % name, "warn")
+            self._esc()
+            self._pause(0.4)
+            return False
+        self._click_at(hits[0]["cx"], hits[0]["cy"], "难度 %s" % name)
+        self._pause(0.8)
+        return True
+
+    def select_tab(self, title):
+        """点章节 / 瘟疫之地标签。"""
+        img = self._capture()
+        w, h = img.size
+        box = (int(w * 0.655), int(h * 0.362), int(w * 0.998), int(h * 0.418))
+        items = self._ocr(img, box)
+        hits = self._find_text(items, title, exact=False)
+        if not hits:
+            self.log("没找到标签「%s」" % title, "warn")
+            return False
+        self._click_at(hits[0]["cx"], hits[0]["cy"], "标签 %s" % title)
+        self._pause(0.8)
+        return True
+
+    def _map_items(self):
+        img = self._capture()
+        w, h = img.size
+        box = (int(w * 0.655), int(h * 0.405), int(w * 0.998), int(h * 0.740))
+        return img, self._ocr(img, box), (int(w * 0.83), int(h * 0.56))
+
+    @staticmethod
+    def _parse_stage(text):
+        m = re.search(r"(\d+)\s*[-–—]\s*(\d+)", text)
+        if not m:
+            return None
+        return int(m.group(1)), int(m.group(2))
+
+    def select_stage(self, chapter, stage):
+        """在章节地图里滚到目标关卡并点它（点标签会弹「进入」框）。"""
+        want = (int(chapter), int(stage))
+        direction = -1                       # 先往下滚（看更靠上的关卡）
+        last_sig = None
+        for _ in range(12):
+            img, items, (mx, my) = self._map_items()
+            labels = {}
+            for it in items:
+                key = self._parse_stage(it["text"])
+                if key:
+                    labels[key] = it
+            if want in labels:
+                it = labels[want]
+                self._click_at(it["cx"], it["cy"], "关卡 %d-%d" % want)
+                self._pause(0.8)
+                return True
+            sig = tuple(sorted(labels))
+            if sig == last_sig and labels:
+                direction = -direction
+            last_sig = sig
+            # 鼠标移到地图中间再滚
+            winapi.set_cursor_pos(*winapi.client_to_screen(self.hwnd, mx, my))
+            self._wheel(direction * 2)
+            self._pause(0.4)
+        self.log("地图里没找到关卡 %d-%d" % want, "err")
+        return False
+
+    def click_enter(self):
+        """关卡预览弹窗里的「进入」。弹窗有时要等一下才出来，重试两次。"""
+        for attempt in range(2):
+            img = self._capture()
+            w, h = img.size
+            box = (int(w * 0.54), int(h * 0.44), int(w * 0.96), int(h * 0.76))
+            hits = self._find_text(self._ocr(img, box), "进入", exact=False)
+            if hits:
+                self._click_at(hits[0]["cx"], hits[0]["cy"], "进入")
+                self._pause(1.0)
+                return True
+            if attempt == 0:
+                self._pause(0.7)
+        return False
+
+    def set_plague_strength(self, target):
+        """用 瘟疫强度 左右箭头把数值调到目标。"""
+        for _ in range(40):
+            img = self._capture()
+            w, h = img.size
+            box = (int(w * 0.76), int(h * 0.468), int(w * 0.90), int(h * 0.505))
+            num = None
+            for it in self._ocr(img, box):
+                if re.fullmatch(r"\d{1,2}", it["text"].strip()):
+                    num = it
+                    break
+            if num is None:
+                self.log("读不到瘟疫强度", "warn")
+                return False
+            val = int(num["text"].strip())
+            if val == int(target):
+                return True
+            step = 1 if int(target) > val else -1
+            self._click_at(num["cx"] + step * 29, num["cy"], "强度 %+d" % step)
+            self._pause(0.35)
+        self.log("瘟疫强度没调到位", "warn")
+        return False
+
+    def start_farm_level(self):
+        farm = self.cfg["farm"]
+        ch, st = int(farm["chapter"]), int(farm["stage"])
+        self.state(STATE_FARM)
+        self.log("去刷装备：%s 第%d章 %d-%d"
+                 % (farm["difficulty"], ch, ch, st), "warn")
+        if not self.open_portal():
+            return False
+        self.select_difficulty(farm["difficulty"])
+        if not self.select_tab("第%d章" % ch):
+            return False
+        self._pause(0.5)
+        if not self.select_stage(ch, st):
+            return False
+        # 普通关卡会弹「进入」确认框；瘟疫点是直接进的
+        self.click_enter()
+        self._pause(1.2)
+        self.close_panels()
+        self._farming = True
+        return True
+
+    def start_plague_level(self):
+        pl = self.cfg["plague"]
+        self.state(STATE_PLAGUE)
+        self.log("回瘟疫：%s 强度 %d" % (pl["difficulty"], int(pl["strength"])), "ok")
+        if not self.open_portal():
+            return False
+        self.select_difficulty(pl["difficulty"])
+        if not self.select_tab("瘟疫之地"):
+            return False
+        self._pause(0.6)
+        self.set_plague_strength(int(pl["strength"]))
+
+        img, items, _ = self._map_items()
+        node = None
+        for it in items:
+            t = it["text"].replace(" ", "")
+            if t.endswith("瘟疫之地") and len(t) > 4:
+                node = it
+                break
+        if node is not None:
+            # 节点标记在文字正上方约 50px（旗子 + 光圈）
+            self._click_at(node["cx"], node["cy"] - 50, "瘟疫节点")
+            self._pause(2.0)
+        else:
+            self.log("没找到瘟疫节点", "warn")
+            return False
+        self.close_panels()
+        self._farming = False
+        return True
+
+    # ============================================================ 腐蚀
+    def _cube_mode(self):
+        """读魔方顶部的模式下拉当前值。"""
+        img = self._capture()
+        w, h = img.size
+        box = (int(w * 0.70), int(h * 0.328), int(w * 0.93), int(h * 0.365))
+        for it in self._ocr(img, box):
+            if it["text"].strip() in CUBE_MODES:
+                return it
+        return None
+
+    def _select_cube_mode(self, name):
+        """把魔方模式切到 name（腐蚀 / 炼金术 …）。切换成功返回 True。"""
+        cur = self._cube_mode()
+        if cur is None:
+            self.log("魔方里没找到模式下拉", "warn")
+            return False
+        if cur["text"].strip() == name:
+            return True
+
+        self._click_at(cur["cx"], cur["cy"], "模式下拉")
+        self._pause(0.6)
+        if self._dry:
+            return True
+        img = self._capture()
+        w, h = img.size
+        box = (int(w * 0.66), int(h * 0.345), int(w * 0.98), int(h * 0.63))
+        hits = [it for it in self._ocr(img, box)
+                if it["text"].strip() == name and it["cy"] > cur["cy"] + 4]
+        if not hits:
+            self.log("模式下拉里没找到「%s」" % name, "warn")
+            self._esc()
+            self._pause(0.4)
+            return False
+        self._click_at(hits[0]["cx"], hits[0]["cy"], "模式 " + name)
+        self._pause(0.8)
+        return True
+
+    def _find_auto_fill(self, img=None):
+        """找「自动填充」按钮。它下面的九宫格位置也靠它定位。"""
+        if img is None:
+            img = self._capture()
+        for it in self._ocr(img):
+            if "自动填充" in it["text"]:
+                return it
+        return None
+
+    # ---------------------------------------------------------- 九宫格
+    def _cube_slots(self, auto):
+        """九宫格 9 个格子的 (中心x, 中心y, 截图框)，相对自动填充按钮定位。"""
+        out = []
+        for dy in CUBE_SLOT_DY:
+            for dx in CUBE_SLOT_DX:
+                cx = int(auto["cx"] + dx)
+                cy = int(auto["cy"] + dy)
+                out.append((cx, cy, (cx - CUBE_SLOT_HW, cy - CUBE_SLOT_HH,
+                                     cx + CUBE_SLOT_HW, cy + CUBE_SLOT_HH)))
+        return out
+
+    def cube_slots(self, img=None):
+        """读九宫格 9 格的稀有度；空格是 None；找不到自动填充返回 None。
+
+        返回 (auto, [9 个稀有度])。
+        """
+        if img is None:
+            img = self._capture()
+        auto = self._find_auto_fill(img)
+        if auto is None:
+            return None, None
+        return auto, [vision.cell_rarity(img.crop(box))
+                      for _cx, _cy, box in self._cube_slots(auto)]
+
+    def _evict_unwanted(self, auto, wanted):
+        """右键把九宫格里没勾选的稀有度退回背包。
+
+        返回 (退回件数, 最后还剩几件不该在格子里的)。
+        """
+        evicted = 0
+        remaining = 0
+        for _round in range(3):
+            img = self._capture()
+            hits = []
+            for cx, cy, box in self._cube_slots(auto):
+                r = vision.cell_rarity(img.crop(box))
+                if r is not None and r not in wanted:
+                    hits.append((cx, cy, r))
+            remaining = len(hits)
+            if not hits:
+                break
+            for cx, cy, r in hits:
+                self._right_click_at(cx, cy, "退回%s装备" % r)
+                evicted += 1
+                self._pause(0.35)
+        return evicted, remaining
+
+    def corrupt_once(self):
+        """开魔方 → 切腐蚀 → 自动填充 → 退回没勾选的稀有度 → 腐蚀一轮。
+
+        返回污染度变化；没腐蚀返回 None。
+        """
+        self.state(STATE_CORRUPT)
+        if not self.open_cube():
+            return None
+        before = self.read_pollution(ui="cube")
+
+        if not self._select_cube_mode("腐蚀"):
+            self.close_panels()
+            return None
+
+        auto = self._find_auto_fill()
+        if auto is None:
+            self.log("没找到「自动填充」按钮", "warn")
+            self.close_panels()
+            return None
+
+        self._click_at(auto["cx"], auto["cy"], "自动填充")
+        self._pause(0.9)
+
+        wanted = set(str(r) for r in (self.cfg["corrupt"].get("rarities") or [])
+                     if str(r) in RARITIES)
+        if not wanted:
+            self.log("一个稀有度都没勾选，这轮不腐蚀", "warn")
+            self.close_panels()
+            return None
+        evicted, left = self._evict_unwanted(auto, wanted)
+        if evicted:
+            self.log("退回 %d 件没勾选的稀有度" % evicted, "dim")
+        if left:
+            # 还有不该腐蚀的装备留在格子里，宁可不做也不能溶掉
+            self.log("九宫格里还剩 %d 件没勾选的装备，这轮不腐蚀" % left, "err")
+            self.close_panels()
+            return None
+
+        after_fill, slots = self.cube_slots()
+        if slots:
+            self.log("腐蚀阵容：%s" % "".join(r or "·" for r in slots), "dim")
+            if not any(slots):
+                self.log("九宫格是空的，没装备可腐蚀", "warn")
+                self.close_panels()
+                return None
+
+        # 自动填充右边的「腐蚀」按钮
+        self._click_at(auto["cx"] + CUBE_CONFIRM_DX, auto["cy"], "确认腐蚀")
+        self._pause(1.2)
+
+        after = self.read_pollution(ui="cube")
+        self.close_panels()
+        self._pause(0.6)
+        if before is None or after is None:
+            return None
+        d = after - before
+        self.log("腐蚀一轮：%s → %s（%+d）" % (before, after, d), "ok")
+        return d
+
+    # ============================================================ 宝箱
+    def watch_chests(self, img, panel_open=False):
+        ch = self.cfg["chest"]
+        if not ch.get("enabled", True):
+            return 0
+        # 传送门 / 魔方开着时只点面板下方那条战斗带里的宝箱，
+        # 免得把面板里的东西当成宝箱点掉
+        y0 = 0.81 if panel_open else 0.70
+        found = vision.find_chests(img, y0_ratio=y0,
+                                   min_w=int(ch.get("min_w", 50)),
+                                   max_w=int(ch.get("max_w", 110)))
+        if not found:
+            return 0
+        for cx, cy, ww, hh in found:
+            self.log("%s宝箱 %d,%d (%dx%d)" % ("[演练] " if self._dry else "",
+                                              cx, cy, ww, hh), "act")
+            self._click_at(cx, cy, "宝箱")
+        self._pause(0.5)
+        if not panel_open:
+            self._esc()
+        return len(found)
+
+    # ============================================================ 读污染度
+    def poll(self):
+        """开传送门读一次污染度；没有污染条就切到瘟疫之地再读。"""
+        if not self.open_portal():
+            return None
+        img = self._capture()
+        p = self.read_pollution(img, "portal")
+        if p is not None:
+            return p
+        if self.select_tab("瘟疫之地"):
+            self._pause(0.5)
+            return self.read_pollution(self._capture(), "portal")
+        return None
+
+    # ============================================================ 流水线自检
+    def self_check(self):
+        """把主循环用到的界面操作按顺序走一遍，每步当场验证。
+
+        顺序：抓图 → 关弹窗 → 菜单(Tab) → 传送门 → 污染度 → 刷装备地图
+              → 瘟疫(难度/强度/节点) → 魔方 → 模式 → 腐蚀 → 自动填充 → 宝箱
+
+        只做可回退的操作：不点「确认腐蚀」，不进任何关卡。
+        返回是否全部通过。
+        """
+        if self.hwnd is None:
+            self.hwnd = winapi.find_game(self.cfg["game"]["title_keywords"])
+        if not self.hwnd:
+            self.log("自检：没找到游戏窗口，先打开游戏", "err")
+            return False
+
+        results = []
+        dry_backup = self._dry
+        speed_backup = self._speed
+        if dry_backup:
+            self.log("自检：演练模式也会真实点击，结束再恢复（不点确认腐蚀、不进关卡）", "dim")
+        self._dry = False
+        self._speed = 0.3                    # 界面切换的固定等待缩到 30%
+        self.stop_event.clear()
+
+        def step(name, fn):
+            if self.stop_event.is_set():
+                return None
+            self.log("自检 ▸ %s" % name, "dim")
+            t0 = time.time()
+            try:
+                res = fn()
+            except Exception as e:
+                res = (False, "异常：%s" % e)
+            if not isinstance(res, tuple):
+                res = (bool(res), "")
+            ok, detail = res
+            ms = (time.time() - t0) * 1000
+            self.log("自检 %s %s（%.0fms）%s"
+                     % ("✓" if ok else "✗", name, ms,
+                        ("：" + detail) if detail else ""),
+                     "ok" if ok else "warn")
+            results.append(bool(ok))
+            return ok
+
+        # ---- 各步实现：都复用主循环里的同一套方法
+        def s_capture():
+            ratio = winapi.screen_nonblack(self._capture())
+            return ratio >= 0.02, "非黑 %.0f%%" % (ratio * 100)
+
+        def s_clean():
+            ui = self.identify(self._capture())
+            if ui == "battle":
+                return True, "当前已在战斗画面"
+            self.close_panels()
+            self._pause(0.6)
+            ui = self.identify(self._capture())
+            return ui == "battle", "Esc 之后界面 = " + ui
+
+        def s_menu():
+            ok = self._ensure_menu()
+            return ok, "底部菜单栏可见" if ok else "Tab 之后还是没看到菜单栏"
+
+        def s_portal():
+            ok = self.open_portal()
+            return ok, "标题条识别为「传送门」" if ok else "没打开传送门"
+
+        def s_pollution():
+            p = self.read_pollution(self._capture(), "portal")
+            note = ""
+            if p is None and self.select_tab("瘟疫之地"):
+                self._pause(0.5)
+                p = self.read_pollution(self._capture(), "portal")
+                note = "（切到瘟疫之地后读到）"
+            if p is None:
+                return False, "底部污染条没读出来"
+            self._last_pollution = p
+            self._on_pollution(p)
+            return True, "污染度 %d%s" % (p, note)
+
+        def s_farm():
+            farm = self.cfg["farm"]
+            ch = int(farm["chapter"])
+            if not self.select_difficulty(farm["difficulty"]):
+                return False, "难度没切到「%s」" % farm["difficulty"]
+            if not self.select_tab("第%d章" % ch):
+                return False, "没找到「第%d章」标签" % ch
+            self._pause(0.5)
+            _img, items, _pt = self._map_items()
+            keys = [k for k in (self._parse_stage(it["text"]) for it in items) if k]
+            if not keys:
+                return False, "地图里没解析出 [章-关] 标签"
+            return True, "第%d章 %s，识别到 %d 个关卡" % (ch, farm["difficulty"], len(keys))
+
+        def s_plague():
+            pl = self.cfg["plague"]
+            if not self.select_tab("瘟疫之地"):
+                return False, "没找到「瘟疫之地」标签"
+            self._pause(0.6)
+            if not self.select_difficulty(pl["difficulty"]):
+                return False, "难度没切到「%s」" % pl["difficulty"]
+            target = int(pl["strength"])
+            if not self.set_plague_strength(target):
+                return False, "瘟疫强度没调到 %d" % target
+            _img, items, _pt = self._map_items()
+            node = any(it["text"].replace(" ", "").endswith("瘟疫之地")
+                       and len(it["text"].replace(" ", "")) > 4 for it in items)
+            if not node:
+                return False, "地图里没找到瘟疫节点"
+            return True, "%s 强度 %d，节点已找到" % (pl["difficulty"], target)
+
+        def s_cube():
+            ok = self.open_cube()
+            return ok, "标题条识别为「魔方」" if ok else "没打开魔方"
+
+        def s_mode():
+            cur = self._cube_mode()
+            if cur is None:
+                return False, "没读到模式下拉"
+            return True, "当前模式「%s」" % cur["text"].strip()
+
+        def s_corrupt():
+            if not self._select_cube_mode("腐蚀"):
+                return False, "模式没切到腐蚀"
+            cur = self._cube_mode()
+            got = cur["text"].strip() if cur else ""
+            return got == "腐蚀", "当前模式「%s」" % (got or "没读到")
+
+        def s_auto():
+            it = self._find_auto_fill()
+            if it is None:
+                return False, "没找到「自动填充」按钮"
+            return True, "自动填充 (%d,%d)，只检测不点" % (it["cx"], it["cy"])
+
+        def s_grid():
+            img = self._capture()
+            auto, slots = self.cube_slots(img)
+            if auto is None or slots is None:
+                return False, "定位不到九宫格（没找到自动填充）"
+            n = sum(1 for r in slots if r)
+            return True, "9 格已定位，%d 件装备（%s）" % (
+                n, "".join(r or "·" for r in slots))
+
+        def s_chest():
+            self.close_panels()
+            self._pause(0.8)
+            ch = self.cfg["chest"]
+            found = vision.find_chests(self._capture(),
+                                       min_w=int(ch.get("min_w", 50)),
+                                       max_w=int(ch.get("max_w", 110)))
+            return True, "识别到 %d 个宝箱" % len(found)
+
+        try:
+            step("抓图", s_capture)
+            step("关闭弹窗回到战斗", s_clean)
+            step("菜单（Tab 开关）", s_menu)
+            step("打开传送门", s_portal)
+            step("读污染度", s_pollution)
+            step("切换刷装备地图", s_farm)
+            step("切换瘟疫（难度/强度/节点）", s_plague)
+            step("打开魔方", s_cube)
+            step("读魔方模式", s_mode)
+            step("切换为腐蚀", s_corrupt)
+            step("识别九宫格", s_grid)
+            step("检查自动填充", s_auto)
+            step("收尾 + 宝箱检测", s_chest)
+        finally:
+            try:
+                self.close_panels()
+            finally:
+                self._dry = dry_backup
+                self._speed = speed_backup
+            self.state(STATE_IDLE)
+
+        total = len(results)
+        passed = sum(1 for r in results if r)
+        if total == 0:
+            self.log("自检中止", "warn")
+            return False
+        if passed == total:
+            self.log("自检完成：%d 步全部通过" % total, "ok")
+        else:
+            self.log("自检完成：%d/%d 步通过，失败的是上面标 ✗ 的步骤"
+                     % (passed, total), "warn")
+        return passed == total
+
+    # ============================================================ 主循环
     def run(self):
         self.stop_event.clear()
         try:
@@ -232,16 +916,11 @@ class Engine(threading.Thread):
             raise EngineError("找不到游戏窗口，先把游戏打开")
         self.hwnd = hwnd
 
-        missing = cfgmod.missing_anchors(self.cfg)
-        if missing:
-            names = "、".join(missing)
-            raise EngineError("还没标定：%s" % names)
-
         w, h = winapi.client_size(hwnd)
         self.log("找到窗口 hwnd=%d，客户区 %dx%d" % (hwnd, w, h))
 
         try:
-            probe = winapi.capture(hwnd)
+            probe = self._capture()
             ratio = winapi.screen_nonblack(probe)
             if ratio < 0.02:
                 self.log("抓图是黑屏，这游戏可能抓不到画面", "err")
@@ -251,11 +930,13 @@ class Engine(threading.Thread):
             self.log("抓图失败：%s" % e, "err")
             return
 
-        low = int(self.cfg["pollution"]["low"])
-        ret = int(self.cfg["pollution"]["return"])
-        every = float(self.cfg["pollution"]["read_every"])
         started = time.time()
         max_s = float(self.cfg["safety"]["max_hours"]) * 3600
+        chest_every = float(self.cfg["chest"].get("check_every", 1.2))
+        read_every = float(self.cfg["pollution"].get("read_every", 30.0))
+        farm_wait = float(self.cfg["farm"].get("wait", 120))
+        last_chest = 0.0
+        poll_after = 0.0
 
         self.state(STATE_WATCH)
         while not self.stop_event.is_set():
@@ -269,38 +950,93 @@ class Engine(threading.Thread):
                 break
 
             try:
-                p = self.read_pollution()
+                img = self._capture()
+                ui = self.identify(img)
             except Exception as e:
-                self.log("读污染度出错：%s" % e, "warn")
-                p = None
-
-            if p is None:
-                self.state(STATE_WATCH)
-                if not self._wait(every):
+                self.log("抓图出错：%s" % e, "warn")
+                if not self._wait(2):
                     break
                 continue
 
-            self.state(STATE_WATCH)
+            panel_open = ui in ("portal", "cube")
 
-            if p < low:
-                d = self.corrupt_once()
-                if d is None or d <= 0:
-                    self.enter_fallback()
-                    if not self._wait(float(self.cfg["fallback"]["retry_every"])):
-                        break
-                else:
-                    if not self._wait(every):
-                        break
-            elif p >= ret:
-                self.enter_plague()
-                if not self._wait(60):
-                    break
-            else:
-                self.open_chests()
-                if not self._wait(every):
-                    break
+            # 宝箱一直扫；传送门/魔方开着时只点面板下面那条战斗带
+            if ui != "warehouse":
+                if time.time() - last_chest >= chest_every:
+                    last_chest = time.time()
+                    try:
+                        self.watch_chests(img, panel_open=panel_open)
+                    except Exception as e:
+                        self.log("开宝箱出错：%s" % e, "warn")
 
-    # ------------------------------------------------------------ 控制
+            if ui == "warehouse":
+                self.close_panels()
+                if not self._wait(0.8):
+                    break
+                continue
+
+            # 还没到下一次读污染度：传送门开着就留着，数字实时可看
+            if time.time() < poll_after:
+                self.state(STATE_FARM if self._farming else STATE_WATCH)
+                if not self._wait(chest_every):
+                    break
+                continue
+
+            poll_after = time.time() + read_every
+            p = self.poll()                  # 传送门开着就直接读，没开才打开
+            if p is None:
+                self.log("读不到污染度", "dim")
+                if not self._wait(1.0):
+                    break
+                continue
+
+            self.log("污染度 %d（%s）" % (p, "刷装备中" if self._farming else "战斗中"), "ok")
+            poll_after = time.time() + self._handle_pollution(p, read_every, farm_wait)
+            continue
+
+    def _handle_pollution(self, p, read_every, farm_wait):
+        """按污染度执行动作，返回下一次读污染度的间隔（秒）。
+
+        p ≥ 返场线      → 回瘟疫
+        p < 腐蚀线      → 腐蚀；腐蚀不动且没在刷装备 → 去刷装备
+        （刷装备期间）  → 每 farm_wait 秒腐蚀一次、看一眼污染度
+        其余           → 什么都不做，传送门留着开
+        """
+        low = int(self.cfg["pollution"]["low"])
+        ret = int(self.cfg["pollution"]["return"])
+        self._on_pollution(p)
+
+        if p >= ret:
+            self.log("够返场线 %d，回瘟疫" % ret, "ok")
+            self.start_plague_level()
+            return read_every
+
+        if p < low:
+            self.log("低于腐蚀线 %d，去腐蚀装备" % low, "warn")
+            d = self.corrupt_once()
+            if d is not None and d > 0:
+                # 刷装备时按规定节奏：每 farm_wait 秒腐蚀一次、再看污染度
+                return farm_wait if self._farming else read_every
+            if not self._farming:
+                self.log("没装备可腐蚀了，去刷装备关卡", "warn")
+                ok = self.start_farm_level()
+                return farm_wait if ok else read_every
+            self.log("还没刷到能腐蚀的装备，继续在这里刷", "dim")
+            return farm_wait
+
+        # 中间值：传送门留着开，方便实时看污染度
+        self.state(STATE_FARM if self._farming else STATE_WATCH)
+        return read_every
+
+    def _on_pollution(self, p):
+        cb = getattr(self, "on_pollution", None)
+        if cb:
+            try:
+                cb(p)
+            except Exception:
+                pass
+
+    # ============================================================ 控制
     def pause(self):
         self.pause_event.set()
 

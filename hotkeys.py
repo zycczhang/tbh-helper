@@ -53,7 +53,7 @@ def vk_of(name):
             return 0x70 + n - 1
     special = {
         "ESC": 0x1B, "ESCAPE": 0x1B, "SPACE": 0x20,
-        "PAUSE": 0x13, "INSERT": 0x2D, "DELETE": 0x2E,
+        "TAB": 0x09, "PAUSE": 0x13, "INSERT": 0x2D, "DELETE": 0x2E,
         "HOME": 0x24, "END": 0x23,
     }
     return special.get(name)

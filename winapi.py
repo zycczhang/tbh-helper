@@ -18,6 +18,7 @@ from ctypes import wintypes as wt
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 PW_RENDERFULLCONTENT = 0x00000002
 
@@ -70,6 +71,10 @@ def window_title(hwnd):
     return buf.value
 
 
+def window_exstyle(hwnd):
+    return user32.GetWindowLongW(hwnd, -20) & 0xffffffff
+
+
 def list_windows():
     out = []
 
@@ -80,7 +85,9 @@ def list_windows():
                 r = RECT()
                 user32.GetWindowRect(hwnd, ctypes.byref(r))
                 out.append({"hwnd": hwnd, "title": t,
-                            "w": r.right - r.left, "h": r.bottom - r.top})
+                            "x": r.left, "y": r.top,
+                            "w": r.right - r.left, "h": r.bottom - r.top,
+                            "topmost": bool(window_exstyle(hwnd) & 0x00000008)})
         return True
 
     user32.EnumWindows(WNDENUMPROC(cb), 0)
@@ -88,9 +95,14 @@ def list_windows():
 
 
 def find_game(keywords):
-    """按标题关键字找游戏窗口，找不到返回 None。"""
+    """按标题关键字找游戏窗口，找不到返回 None。
+
+    跳过客户区过小 / 最小化的窗口，避免把同名的资源管理器、助手窗口误认成游戏。
+    """
     kws = [k.lower() for k in keywords if k]
     for w in list_windows():
+        if w["w"] < 120 or w["h"] < 120:
+            continue
         low = w["title"].lower()
         for k in kws:
             if k in low:
@@ -125,6 +137,30 @@ def to_foreground(hwnd):
     user32.ShowWindow(hwnd, 9)
     user32.SetForegroundWindow(hwnd)
     time.sleep(0.15)
+    return is_foreground(hwnd)
+
+
+def focus_window(hwnd):
+    """把窗口顶到前台，并把**键盘焦点**也交给它。
+
+    SetForegroundWindow 常常只改前台窗口，输入焦点还留在别的窗口上，
+    结果 Tab / Esc 发过去没反应。借前台线程的输入队列（AttachThreadInput）
+    再 SetFocus，才能把焦点真正抢过来。
+    """
+    to_foreground(hwnd)
+    cur = kernel32.GetCurrentThreadId()
+    tids = set()
+    for w in (user32.GetForegroundWindow(), hwnd):
+        tid = user32.GetWindowThreadProcessId(w, None)
+        if tid and tid != cur:
+            tids.add(tid)
+    attached = [t for t in tids if user32.AttachThreadInput(cur, t, True)]
+    try:
+        user32.SetForegroundWindow(hwnd)
+        user32.SetFocus(hwnd)
+    finally:
+        for t in attached:
+            user32.AttachThreadInput(cur, t, False)
     return is_foreground(hwnd)
 
 

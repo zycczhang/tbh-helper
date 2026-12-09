@@ -1,31 +1,54 @@
 {
   "app": {
     "name": "TBH小助手",
-    "version": "0.1.0"
+    "version": "0.3.0"
   },
   "game": {
     "title_keywords": [
+      "TaskBarHero",
       "Task Bar Hero",
-      "TBH",
       "塔斯克巴"
     ],
     "click_delay": 0.7,
-    "ui_delay": 1.2
+    "ui_delay": 1.2,
+    "menu_key": "TAB"
   },
   "pollution": {
-    "low": 200,
-    "return": 400,
-    "region": null,
-    "read_every": 5.0,
-    "min_confidence": 0.55
+    "low": 400,
+    "return": 500,
+    "read_every": 30.0,
+    "min_confidence": 0.45
+  },
+  "ui": {
+    "menu_button_y": 0.717,
+    "btn_portal_x": 0.62,
+    "btn_cube_x": 0.563,
+    "corrupt_row_x": 0.24,
+    "corrupt_row_y": 0.35,
+    "tpl_portal_title": "portal_title.png",
+    "tpl_cube_title": "cube_title.png",
+    "tpl_corrupt_row": "cube_corrupt_row.png"
+  },
+  "farm": {
+    "difficulty": "普通",
+    "chapter": 1,
+    "stage": 1,
+    "wait": 120
+  },
+  "plague": {
+    "difficulty": "折磨",
+    "strength": 2
+  },
+  "chest": {
+    "enabled": true,
+    "check_every": 1.2,
+    "min_w": 50,
+    "max_w": 110
   },
   "corrupt": {
     "rarities": [
-      "灰",
-      "白",
-      "绿"
+      "灰"
     ],
-    "level_cap": 20,
     "mode": "click",
     "rounds": 1
   },
@@ -35,18 +58,16 @@
     "retry_every": 600
   },
   "safety": {
-    "dry_run": true,
+    "dry_run": false,
     "max_hours": 8.0
   },
   "hotkeys": {
     "pause": "F10",
     "stop": "F9"
   },
-  "anchors": {},
   "window": {
-    "width": 386,
-    "height": 780,
-    "topmost": true,
-    "opacity": 0.96
+    "width": 420,
+    "height": 840,
+    "opacity": 0.97
   }
 }

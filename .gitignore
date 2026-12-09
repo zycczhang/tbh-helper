@@ -6,4 +6,10 @@ __pycache__/
 .vscode/
 config.json.tmp
 assets/last_pollution.png
+assets/debug_*.png
+assets/crop/
 *.log
+
+# 调试时的临时截图（根目录，别提交）
+/*.png
+/*_ocr.json
