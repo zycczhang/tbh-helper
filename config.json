@@ -15,7 +15,7 @@
   },
   "pollution": {
     "low": 400,
-    "return": 500,
+    "return": 380,
     "read_every": 30.0,
     "min_confidence": 0.45
   },
@@ -30,14 +30,14 @@
     "tpl_corrupt_row": "cube_corrupt_row.png"
   },
   "farm": {
-    "difficulty": "普通",
+    "difficulty": "折磨",
     "chapter": 1,
     "stage": 1,
     "wait": 120
   },
   "plague": {
     "difficulty": "折磨",
-    "strength": 2
+    "strength": 1
   },
   "chest": {
     "enabled": true,
@@ -47,7 +47,8 @@
   },
   "corrupt": {
     "rarities": [
-      "灰"
+      "灰",
+      "绿"
     ],
     "mode": "click",
     "rounds": 1

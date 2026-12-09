@@ -149,6 +149,26 @@ class TestNavigation(unittest.TestCase):
         self.assertFalse(eng.select_stage(1, 10))
         self.assertEqual(rec.clicks, [])
 
+    def test_plague_node_clicked_a_bit_below_flag_top(self):
+        """瘟疫节点按文字上方 35px 点；按 50px 会偏上点空。"""
+        eng = make_engine(fixture("portal_plague.png"))
+        rec = Recorder()
+        eng._click_at = rec
+        eng.open_portal = lambda: True
+        eng.select_difficulty = lambda n: True
+        eng.select_tab = lambda n: True
+        eng.set_plague_strength = lambda n: True
+        eng.close_panels = lambda: None
+        eng._pause = lambda *a, **k: None
+        eng._map_items = lambda: (None,
+                                  [{"cx": 1008, "cy": 676,
+                                    "text": "折磨瘟疫之地"}], None)
+        eng.start_plague_level()
+        x, y, why = rec.clicks[-1]
+        self.assertEqual((x, why), (1008, "瘟疫节点"))
+        self.assertLess(y, 676)          # 还在文字上方
+        self.assertGreater(y, 676 - 50)  # 但比 50px 低，落在旗子上
+
 
 class TestChests(unittest.TestCase):
     def test_two_chests(self):
@@ -489,6 +509,84 @@ class TestFarmCycle(unittest.TestCase):
         eng.corrupt_once = lambda: (_ for _ in ()).throw(AssertionError("不该腐蚀"))
         eng.start_plague_level = lambda: (_ for _ in ()).throw(AssertionError("不该回瘟疫"))
         self.assertEqual(eng._handle_pollution(450, 30, 120), 30)
+
+
+class TestStats(unittest.TestCase):
+    """统计：开了多少宝箱、腐蚀一共拿到多少污染度。"""
+
+    def _eng(self):
+        eng = make_engine(fixture("battle_two_chests.png"))
+        eng._pause = lambda *a, **k: None
+        return eng
+
+    def test_chests_counted_per_click(self):
+        eng = self._eng()
+        opened = []
+        eng._click_at = lambda x, y, why="": opened.append((x, y)) or True
+        got = []
+        eng.on_stats = got.append
+        orig = vision.find_chests
+        vision.find_chests = lambda img, **k: [(500, 950, 70, 48),
+                                               (600, 950, 70, 48)]
+        try:
+            self.assertEqual(eng.watch_chests(eng._capture()), 2)
+        finally:
+            vision.find_chests = orig
+        self.assertEqual(len(opened), 2, opened)
+        self.assertEqual(eng.stats["chests"], 2)
+        self.assertEqual(got[-1]["chests"], 2)
+
+    def test_failed_click_not_counted(self):
+        eng = self._eng()
+        eng._click_at = lambda x, y, why="": False
+        orig = vision.find_chests
+        vision.find_chests = lambda img, **k: [(500, 950, 70, 48)]
+        try:
+            eng.watch_chests(eng._capture())
+        finally:
+            vision.find_chests = orig
+        self.assertEqual(eng.stats["chests"], 0)
+
+    def test_self_check_can_skip_counting(self):
+        eng = self._eng()
+        eng._click_at = lambda x, y, why="": True
+        orig = vision.find_chests
+        vision.find_chests = lambda img, **k: [(500, 950, 70, 48)]
+        try:
+            self.assertEqual(eng.watch_chests(eng._capture(), count=False), 1)
+        finally:
+            vision.find_chests = orig
+        self.assertEqual(eng.stats["chests"], 0)
+
+    def _cube_eng(self, readings):
+        eng = make_engine(fixture("cube_corrupt.png"))
+        eng._pause = lambda *a, **k: None
+        eng.open_cube = lambda: True
+        eng.read_pollution = lambda img=None, ui=None: readings.pop(0)
+        eng._select_cube_mode = lambda n: True
+        eng._find_auto_fill = lambda img=None: {"cx": 946, "cy": 668}
+        eng._evict_unwanted = lambda auto, wanted: (0, 0)
+        eng._click_at = lambda x, y, why="": True
+        eng.cfg["corrupt"]["rarities"] = ["灰"]
+        return eng
+
+    def test_corrupt_gain_accumulates_over_rounds(self):
+        eng = self._cube_eng([500, 560, 560, 620])
+        eng.cube_slots = lambda img=None: (None, ["灰"] * 9)
+        got = []
+        eng.on_stats = got.append
+        self.assertEqual(eng.corrupt_once(), 60)
+        self.assertEqual(eng.corrupt_once(), 60)
+        self.assertEqual(eng.stats["corrupt_gain"], 120)
+        self.assertEqual(eng.stats["corrupt_runs"], 2)
+        self.assertEqual(got[-1]["corrupt_gain"], 120)
+
+    def test_corrupt_empty_grid_not_counted(self):
+        eng = self._cube_eng([500, 500])
+        eng.cube_slots = lambda img=None: (None, [None] * 9)
+        self.assertIsNone(eng.corrupt_once())
+        self.assertEqual(eng.stats["corrupt_gain"], 0)
+        self.assertEqual(eng.stats["corrupt_runs"], 0)
 
 
 class TestStageValues(unittest.TestCase):

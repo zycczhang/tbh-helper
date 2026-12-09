@@ -129,6 +129,7 @@ class App(tk.Tk):
         self.started_at = None
         self.running = False
         self._checking = False
+        self._last_stats = {"chests": 0, "corrupt_gain": 0, "corrupt_runs": 0}
 
         self._build_ui()
         self._install_hook()
@@ -275,11 +276,11 @@ class App(tk.Tk):
                   pady=9, cursor="hand2").pack(side="left", expand=True,
                                                fill="x", padx=(8, 0))
 
-        # ---- 今日
+        # ---- 本次统计
         st = tk.Frame(body, bg=CARD)
         st.pack(fill="x", pady=(0, 8))
-        self.stat_poll = self._stat(st, "净污染度", "+0")
-        self.stat_corrupt = self._stat(st, "腐蚀累计", "0 件")
+        self.stat_chest = self._stat(st, "宝箱已开", "0 个")
+        self.stat_gain = self._stat(st, "腐蚀获得", "+0 污染度")
 
         # ---- 日志
         self.logbox = tk.Text(body, height=7, bg=INSET, fg=INK2, bd=0,
@@ -411,6 +412,8 @@ class App(tk.Tk):
                     self.mode_lbl.configure(text=payload)
                 elif kind == "pollution":
                     self._set_pollution(payload)
+                elif kind == "stats":
+                    self._show_stats(payload)
                 elif kind == "hotkey":
                     if payload == "pause":
                         self.toggle_run()
@@ -430,6 +433,13 @@ class App(tk.Tk):
     def _set_pollution(self, p):
         self.poll_val.configure(text=str(p))
         self._draw_bar()
+
+    def _show_stats(self, s):
+        """更新「宝箱已开 / 腐蚀获得」两项统计。"""
+        self._last_stats = dict(s)
+        self.stat_chest.configure(text="%d 个" % int(s.get("chests", 0)))
+        self.stat_gain.configure(text="%+d 污染度"
+                                 % int(s.get("corrupt_gain", 0)))
 
     def _draw_bar(self):
         c = self.bar
@@ -526,6 +536,9 @@ class App(tk.Tk):
         self.engine = engmod.Engine(self.cfg, self.digits,
                                     self.log, lambda s: self.q.put(("state", s)))
         self.engine.on_pollution = lambda p: self.q.put(("pollution", p))
+        self.engine.on_stats = lambda s: self.q.put(("stats", s))
+        self._last_stats = {"chests": 0, "corrupt_gain": 0, "corrupt_runs": 0}
+        self._show_stats(self._last_stats)
         self.engine.start()
         self.started_at = time.time()
         self.running = True
@@ -534,6 +547,7 @@ class App(tk.Tk):
         self.log("开始", "ok")
 
     def stop_run(self):
+        had_engine = self.engine is not None
         if self.engine:
             self.engine.stop()
             self.engine = None
@@ -544,6 +558,12 @@ class App(tk.Tk):
         self.mode_lbl.configure(text="空闲")
         self.time_lbl.configure(text="00:00:00")
         winapi.release_mouse()
+        s = self._last_stats or {}
+        if had_engine and (s.get("chests") or s.get("corrupt_runs")):
+            self.log("本次统计：宝箱 %d 个，腐蚀 %d 轮共获得污染度 %+d"
+                     % (int(s.get("chests", 0)), int(s.get("corrupt_runs", 0)),
+                        int(s.get("corrupt_gain", 0))), "ok")
+        self._last_stats = {"chests": 0, "corrupt_gain": 0, "corrupt_runs": 0}
         self.log("已停止", "warn")
 
     # ================================================================ 自检

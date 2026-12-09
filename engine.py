@@ -72,6 +72,8 @@ class Engine(threading.Thread):
         self._farming = False          # 现在是不是在刷装备关卡里
         self._last_pollution = None
         self._last_img = None
+        # 本次运行的统计：开了多少宝箱、腐蚀一共拿到多少污染度
+        self.stats = {"chests": 0, "corrupt_gain": 0, "corrupt_runs": 0}
 
     # ============================================================ 基础
     def log(self, text, tag="info"):
@@ -489,8 +491,8 @@ class Engine(threading.Thread):
                 node = it
                 break
         if node is not None:
-            # 节点标记在文字正上方约 50px（旗子 + 光圈）
-            self._click_at(node["cx"], node["cy"] - 50, "瘟疫节点")
+            # 节点标记在文字正上方（旗子 + 光圈）；实测点太靠上会落空，往下收一点
+            self._click_at(node["cx"], node["cy"] - 35, "瘟疫节点")
             self._pause(2.0)
         else:
             self.log("没找到瘟疫节点", "warn")
@@ -649,10 +651,12 @@ class Engine(threading.Thread):
             return None
         d = after - before
         self.log("腐蚀一轮：%s → %s（%+d）" % (before, after, d), "ok")
+        self._stat("corrupt_gain", d)
+        self._stat("corrupt_runs", 1)
         return d
 
     # ============================================================ 宝箱
-    def watch_chests(self, img, panel_open=False):
+    def watch_chests(self, img, panel_open=False, count=True):
         ch = self.cfg["chest"]
         if not ch.get("enabled", True):
             return 0
@@ -664,9 +668,13 @@ class Engine(threading.Thread):
                                    max_w=int(ch.get("max_w", 110)))
         if not found:
             return 0
+        opened = 0
         for cx, cy, ww, hh in found:
             self.log("宝箱 %d,%d (%dx%d)" % (cx, cy, ww, hh), "act")
-            self._click_at(cx, cy, "宝箱")
+            if self._click_at(cx, cy, "宝箱"):
+                opened += 1
+        if count and opened:
+            self._stat("chests", opened)
         self._pause(0.5)
         if not panel_open:
             self._esc()
@@ -1004,6 +1012,16 @@ class Engine(threading.Thread):
         if cb:
             try:
                 cb(p)
+            except Exception:
+                pass
+
+    def _stat(self, key, n=1):
+        """累加一项统计并通知界面。"""
+        self.stats[key] = self.stats.get(key, 0) + n
+        cb = getattr(self, "on_stats", None)
+        if cb:
+            try:
+                cb(dict(self.stats))
             except Exception:
                 pass
 
