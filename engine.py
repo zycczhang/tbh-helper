@@ -56,6 +56,14 @@ class EngineError(Exception):
     pass
 
 
+class StopRequested(Exception):
+    """用户点了停止。
+
+    等待点直接抛出去，把正在做的那一串点击整个掐断——只靠「等完再检查
+    标志位」的话，_wait 会瞬间返回，后面的点击会以最快的速度全点出去。
+    """
+
+
 class Engine(threading.Thread):
     def __init__(self, cfg, digits, log, on_state):
         super().__init__(daemon=True)
@@ -131,7 +139,7 @@ class Engine(threading.Thread):
         end = time.time() + seconds
         while time.time() < end:
             if self.stop_event.is_set():
-                return False
+                raise StopRequested()
             if self.pause_event.is_set():
                 return True
             time.sleep(0.12)
@@ -146,7 +154,7 @@ class Engine(threading.Thread):
         end = time.time() + float(timeout)
         while True:
             if self.stop_event.is_set():
-                return False
+                raise StopRequested()
             try:
                 if fn():
                     return True
@@ -598,6 +606,75 @@ class Engine(threading.Thread):
                 self._pause(0.35)
         return evicted, remaining
 
+    def _grid_after_fill(self, auto, tries=8):
+        """点完自动填充后，等九宫格不再变化再读一次。
+
+        填充有动画，固定等 0.9 秒容易在动画中间抓到空格，于是把「还没填完」
+        当成「一件都没有」，白白判成没装备可腐蚀。
+        """
+        prev = None
+        for _ in range(tries):
+            got, slots = self.cube_slots()
+            if got is None:
+                got = auto           # 没识别到按钮就沿用一开始的位置
+            if slots is not None and slots == prev:
+                return got, slots    # 连续两次一样 = 画面稳定了
+            prev = slots
+            self._pause(0.4)
+        return auto, prev
+
+    def _fill_until_corrodible(self, auto, wanted, max_fills=4):
+        """反复「自动填充 → 退回没勾选的」，直到格子里出现要腐蚀的装备。
+
+        一次只塞 9 格。这 9 格全是不想要的颜色时，背包里可能还有想要的，
+        必须再填一次才看得出来；只有「退回去的又原样填回来」才说明背包里
+        真的没有能腐蚀的了。
+
+        返回 (auto, 阵容)；确实没有可腐蚀的返回 (None, None)。
+        """
+        last_sig = None
+        for _ in range(max_fills):
+            self._click_at(auto["cx"], auto["cy"], "自动填充")
+            auto, slots = self._grid_after_fill(auto)
+            if slots is None:
+                self.log("没找到「自动填充」按钮", "warn")
+                return None, None
+
+            if any(r in wanted for r in slots):
+                evicted, left = self._evict_unwanted(auto, wanted)
+                if evicted:
+                    self.log("退回 %d 件没勾选的稀有度" % evicted, "dim")
+                if left:
+                    # 还有不该腐蚀的装备留在格子里，宁可不做也不能溶掉
+                    self.log("九宫格里还剩 %d 件没勾选的装备，这轮不腐蚀" % left,
+                             "err")
+                    return None, None
+                _a, after = self.cube_slots()
+                if after is None:
+                    after = slots
+                self.log("腐蚀阵容：%s" % "".join(r or "·" for r in after), "dim")
+                return auto, after
+
+            if not any(slots):
+                self.log("九宫格是空的，没装备可腐蚀", "warn")
+                return None, None
+
+            # 这批全是不想要的：退回背包，再填一次看下一批
+            sig = tuple(slots)
+            _evicted, left = self._evict_unwanted(auto, wanted)
+            if left:
+                self.log("九宫格里还剩 %d 件没勾选的装备，这轮不腐蚀" % left, "err")
+                return None, None
+            if sig == last_sig:
+                self.log("填进来的全是不勾选的稀有度（%s），没装备可腐蚀"
+                         % "".join(r or "·" for r in slots), "warn")
+                return None, None
+            last_sig = sig
+            self.log("这批没有要腐蚀的稀有度，退回后再填一次", "dim")
+
+        self.log("连填 %d 次都没有能腐蚀的装备" % max_fills, "warn")
+        return None, None
+
     def corrupt_once(self):
         """开魔方 → 切腐蚀 → 自动填充 → 退回没勾选的稀有度 → 腐蚀一轮。
 
@@ -618,35 +695,22 @@ class Engine(threading.Thread):
             self.close_panels()
             return None
 
-        self._click_at(auto["cx"], auto["cy"], "自动填充")
-        self._pause(0.9)
-
         wanted = set(str(r) for r in (self.cfg["corrupt"].get("rarities") or [])
                      if str(r) in RARITIES)
         if not wanted:
             self.log("一个稀有度都没勾选，这轮不腐蚀", "warn")
             self.close_panels()
             return None
-        evicted, left = self._evict_unwanted(auto, wanted)
-        if evicted:
-            self.log("退回 %d 件没勾选的稀有度" % evicted, "dim")
-        if left:
-            # 还有不该腐蚀的装备留在格子里，宁可不做也不能溶掉
-            self.log("九宫格里还剩 %d 件没勾选的装备，这轮不腐蚀" % left, "err")
+
+        auto, slots = self._fill_until_corrodible(auto, wanted)
+        if slots is None:
             self.close_panels()
             return None
 
-        after_fill, slots = self.cube_slots()
-        if slots:
-            self.log("腐蚀阵容：%s" % "".join(r or "·" for r in slots), "dim")
-            if not any(slots):
-                self.log("九宫格是空的，没装备可腐蚀", "warn")
-                self.close_panels()
-                return None
-
         # 自动填充右边的「腐蚀」按钮
         self._click_at(auto["cx"] + CUBE_CONFIRM_DX, auto["cy"], "确认腐蚀")
-        self._pause(1.2)
+        # 腐蚀有动画，等它放完再读污染度
+        self._pause(1.6)
 
         after = self.read_pollution(ui="cube")
         self.close_panels()
@@ -727,6 +791,8 @@ class Engine(threading.Thread):
             t0 = time.time()
             try:
                 res = fn()
+            except StopRequested:
+                raise
             except Exception as e:
                 res = (False, "异常：%s" % e)
             if not isinstance(res, tuple):
@@ -885,6 +951,8 @@ class Engine(threading.Thread):
         self.stop_event.clear()
         try:
             self._loop()
+        except StopRequested:
+            pass                        # 用户点停止，正常退出
         except EngineError as e:
             self.log(str(e), "err")
         except Exception as e:
@@ -950,6 +1018,8 @@ class Engine(threading.Thread):
                     last_chest = time.time()
                     try:
                         self.watch_chests(img, panel_open=panel_open)
+                    except StopRequested:
+                        raise
                     except Exception as e:
                         self.log("开宝箱出错：%s" % e, "warn")
 
@@ -1003,6 +1073,12 @@ class Engine(threading.Thread):
             return read_every
 
         if p < low:
+            if not [r for r in (self.cfg["corrupt"].get("rarities") or [])
+                    if r in RARITIES]:
+                # 没勾颜色时 corrupt_once 会直接返回 None，别把它当成
+                # 「没装备」而跑去刷装备关卡
+                self.log("没勾选任何腐蚀稀有度，先在上面选一个颜色", "warn")
+                return read_every
             self.log("低于腐蚀线 %d，去腐蚀装备" % low, "warn")
             d = self.corrupt_once()
             if d is not None and d > 0:

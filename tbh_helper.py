@@ -1034,8 +1034,15 @@ class App(ctk.CTk):
 
     def stop_run(self):
         had_engine = self.engine is not None
-        if self.engine:
-            self.engine.stop()
+        eng = self.engine
+        if eng:
+            eng.stop()
+            # 等后台线程真的退出再放行：不然它可能还握着鼠标在点下一格，
+            # 用户以为停了，画面却还在动。最多等 1.5 秒，不会卡住界面多久。
+            try:
+                eng.join(1.5)
+            except RuntimeError:
+                pass
             self.engine = None
         self.running = False
         self.started_at = None
@@ -1054,7 +1061,7 @@ class App(ctk.CTk):
                      % (int(s.get("chests", 0)), int(s.get("corrupt_runs", 0)),
                         int(s.get("corrupt_gain", 0))), "ok")
         self._last_stats = {"chests": 0, "corrupt_gain": 0, "corrupt_runs": 0}
-        self.log("已停止", "warn")
+        # 「已停止」由引擎线程退出时打印，保证这句话出现时真的已经停了
 
     # ================================================================ 自检
     def self_check(self):

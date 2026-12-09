@@ -311,6 +311,7 @@ class TestCubeGrid(unittest.TestCase):
 
     def test_corrupt_skips_confirm_when_unwanted_left(self):
         eng = make_engine(fixture("cube_corrupt.png"))
+        eng.cfg["corrupt"]["rarities"] = ["灰"]
         eng.open_cube = lambda: True
         eng.read_pollution = lambda img=None, ui=None: 500
         eng._select_cube_mode = lambda n: True
@@ -323,6 +324,7 @@ class TestCubeGrid(unittest.TestCase):
 
     def test_corrupt_clicks_confirm_at_right_of_auto_fill(self):
         eng = make_engine(fixture("cube_corrupt.png"))
+        eng.cfg["corrupt"]["rarities"] = ["灰"]
         eng.open_cube = lambda: True
         eng.read_pollution = lambda img=None, ui=None: 500
         eng._select_cube_mode = lambda n: True
@@ -336,6 +338,129 @@ class TestCubeGrid(unittest.TestCase):
         self.assertEqual(len(confirm), 1, clicks)
         self.assertEqual(confirm[0][0], 946 + engmod.CUBE_CONFIRM_DX)
         self.assertEqual(confirm[0][1], 668)
+
+
+def slots_seq(seq):
+    """按顺序吐出 cube_slots 的返回值，用完就重复最后一个（模拟画面稳定）。"""
+    it = iter(seq)
+    last = [None]
+
+    def f(img=None):
+        try:
+            last[0] = next(it)
+        except StopIteration:
+            pass
+        return last[0]
+
+    return f
+
+
+class TestCorruptRefill(unittest.TestCase):
+    """腐蚀一轮之后要再点一次「自动填充」。
+
+    一次填充只塞 9 格，这 9 格全是不想要的颜色时，背包里可能还有想要的；
+    直接判「没装备可腐蚀」就会错误地退出腐蚀流程。
+    """
+
+    def _eng(self, seq, readings=None):
+        readings = list(readings or (500, 560))
+        eng = make_engine(fixture("cube_corrupt.png"))
+        eng._pause = lambda *a, **k: None
+        eng.open_cube = lambda: True
+        eng.read_pollution = (lambda img=None, ui=None:
+                              readings.pop(0) if readings else 560)
+        eng._select_cube_mode = lambda n: True
+        eng._find_auto_fill = lambda img=None: {"cx": 946, "cy": 668}
+        eng._evict_unwanted = lambda auto, wanted: (1, 0)
+        eng.cfg["corrupt"]["rarities"] = ["灰"]
+        eng.clicks = []
+        eng._click_at = (lambda x, y, why="":
+                         eng.clicks.append(why) or True)
+        eng.cube_slots = slots_seq(seq)
+        return eng
+
+    def test_refills_after_evicting_unwanted(self):
+        """第一批全是蓝的，退回后要再填一次，第二批有灰的就要腐蚀。"""
+        eng = self._eng([
+            (None, ["蓝"] * 9), (None, ["蓝"] * 9),
+            (None, ["灰"] * 3 + [None] * 6), (None, ["灰"] * 3 + [None] * 6),
+        ])
+        self.assertEqual(eng.corrupt_once(), 60)
+        self.assertEqual(eng.clicks.count("自动填充"), 2, eng.clicks)
+        self.assertEqual(eng.clicks.count("确认腐蚀"), 1, eng.clicks)
+
+    def test_gives_up_when_only_unwanted_keeps_coming(self):
+        """退回去的又原样填回来 = 背包里就剩这些，才判没装备。"""
+        eng = self._eng([(None, ["蓝"] * 9)] * 4)
+        self.assertIsNone(eng.corrupt_once())
+        self.assertNotIn("确认腐蚀", eng.clicks)
+        self.assertGreaterEqual(eng.clicks.count("自动填充"), 2, eng.clicks)
+
+    def test_waits_for_fill_animation(self):
+        """刚点完自动填充抓到空格（动画没播完），不能马上判空。"""
+        eng = self._eng([
+            (None, [None] * 9), (None, ["灰"] * 9), (None, ["灰"] * 9),
+        ])
+        self.assertEqual(eng.corrupt_once(), 60)
+        self.assertEqual(eng.clicks.count("确认腐蚀"), 1, eng.clicks)
+
+    def test_empty_bag_still_not_counted(self):
+        eng = self._eng([(None, [None] * 9)] * 3)
+        self.assertIsNone(eng.corrupt_once())
+        self.assertNotIn("确认腐蚀", eng.clicks)
+
+
+class TestStopRequested(unittest.TestCase):
+    """点停止必须立刻停：等待中的动作要抛 StopRequested，不能继续点。"""
+
+    def _raw(self):
+        """不 patch _wait 的引擎，才能测到真实的等待逻辑。"""
+        cfg = config.load()
+        eng = engmod.Engine(cfg, None, lambda t, tag="info": None, lambda s: None)
+        eng.hwnd = 0
+        return eng
+
+    def test_wait_raises_when_stopped(self):
+        eng = self._raw()
+        eng.stop_event.set()
+        with self.assertRaises(engmod.StopRequested):
+            eng._wait(1.0)
+
+    def test_poll_until_raises_when_stopped(self):
+        eng = self._raw()
+        eng.stop_event.set()
+        with self.assertRaises(engmod.StopRequested):
+            eng._poll_until(lambda: False, 1.0)
+
+    def test_click_chain_aborts_after_stop(self):
+        """停止标志一置上，接下来的点击链要立刻断掉，不能继续连点。"""
+        eng = self._raw()
+        clicks = []
+        eng._foreground = lambda: True
+        orig = engmod.winapi.click
+        engmod.winapi.click = lambda *a, **k: clicks.append(a)
+        try:
+            eng.stop_event.set()
+            with self.assertRaises(engmod.StopRequested):
+                for _ in range(3):
+                    eng._click_at(10, 10, "测试")
+        finally:
+            engmod.winapi.click = orig
+        self.assertEqual(len(clicks), 1)
+
+    def test_run_swallows_stop_without_error_log(self):
+        eng = make_engine(fixture("battle_two_chests.png"))
+        logs = []
+        eng._log = lambda t, tag="info": logs.append((t, tag))
+
+        def boom():
+            raise engmod.StopRequested()
+
+        eng._loop = boom
+        eng.run()
+        text = "".join(t for t, _ in logs)
+        self.assertNotIn("循环异常", text)
+        self.assertIn("已停止", text)
 
 
 class TestFocusBeforeTab(unittest.TestCase):
@@ -490,6 +615,8 @@ class TestFarmCycle(unittest.TestCase):
         cfg = config.load()
         cfg["pollution"]["low"] = 400
         cfg["pollution"]["return"] = 500
+        # 别跟着用户当前的勾选走：这里测的是决策，不是稀有度
+        cfg["corrupt"]["rarities"] = ["灰"]
         return engmod.Engine(cfg, None, lambda t, tag="info": None, lambda s: None)
 
     def test_return_to_plague(self):
@@ -509,6 +636,16 @@ class TestFarmCycle(unittest.TestCase):
         eng._farming = True
         eng.corrupt_once = lambda: 16
         self.assertEqual(eng._handle_pollution(300, 30, 120), 120)
+
+    def test_no_rarity_selected_does_not_farm(self):
+        """一个稀有度都没勾时不能当成「没装备」，更不能跑去刷装备关卡。"""
+        eng = self._eng()
+        eng.cfg["corrupt"]["rarities"] = []
+        eng.corrupt_once = lambda: (_ for _ in ()).throw(
+            AssertionError("没勾稀有度就别去开魔方"))
+        eng.start_farm_level = lambda: (_ for _ in ()).throw(
+            AssertionError("没勾稀有度不该去刷装备"))
+        self.assertEqual(eng._handle_pollution(300, 30, 120), 30)
 
     def test_no_gear_goes_farming(self):
         eng = self._eng()
