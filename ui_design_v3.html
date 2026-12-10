@@ -1,0 +1,528 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>TBH小助手 · 界面设计 v3</title>
+<style>
+  :root{
+    --page:#F6F7F9; --card:#FFFFFF; --soft:#F1F2F5; --inset:#ECEEF2;
+    --line:#E7E8EC; --line2:#D8DAE0;
+    --ink:#18181D; --ink2:#5B5F69; --ink3:#8D919B;
+    --accent:#0F9D78; --accent-hi:#0C8A69; --accent-soft:#E6F6F0; --accent-text:#0A7D5F;
+    --danger:#CF4545; --danger-soft:#FCECEC; --danger-line:#F3D3D3;
+    --amber:#C4871A; --amber-soft:#FDF3E0;
+    --shadow:0 18px 60px rgba(20,24,32,.14), 0 2px 6px rgba(20,24,32,.06);
+    --desk:#E8EBF0;
+  }
+  html[data-theme="dark"]{
+    --page:#121317; --card:#1B1D22; --soft:#23252B; --inset:#191B20;
+    --line:#2A2D34; --line2:#393D46;
+    --ink:#ECEEF2; --ink2:#A4A9B4; --ink3:#71767F;
+    --accent:#19B981; --accent-hi:#22C98E; --accent-soft:#16322A; --accent-text:#4ADCAA;
+    --danger:#E06060; --danger-soft:#2A1A1C; --danger-line:#4A2A2E;
+    --amber:#E0A53C; --amber-soft:#2E2415;
+    --shadow:0 18px 60px rgba(0,0,0,.55), 0 2px 6px rgba(0,0,0,.4);
+    --desk:#0B0C0F;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; min-height:100vh; background:var(--desk);
+    font-family:"Microsoft YaHei UI","Segoe UI",system-ui,-apple-system,sans-serif;
+    color:var(--ink); display:flex; align-items:flex-start; justify-content:center;
+    gap:28px; padding:32px 24px 48px; transition:background .25s;
+  }
+  .mono{font-family:Consolas,"SF Mono",monospace}
+
+  /* ---------- 窗口 ---------- */
+  .win{
+    width:420px; height:840px; background:var(--page); border-radius:20px;
+    box-shadow:var(--shadow); display:flex; flex-direction:column; overflow:hidden;
+    position:relative; flex:0 0 auto; transition:background .25s;
+  }
+  .hd{display:flex; align-items:center; gap:8px; padding:14px 14px 6px 16px; -webkit-app-region:drag}
+  .logo{width:26px;height:26px;border-radius:9px;background:var(--accent);color:#fff;
+        display:grid;place-items:center;font-weight:700;font-size:13px}
+  .name{font-size:14px;font-weight:700;letter-spacing:.2px}
+  .spacer{flex:1}
+  .iconbtn{width:26px;height:26px;border-radius:8px;border:0;background:transparent;
+           display:grid;place-items:center;cursor:pointer;color:var(--ink2);padding:0}
+  .iconbtn:hover{background:var(--soft)}
+  .iconbtn.on{background:var(--accent-soft);color:var(--accent-text)}
+  .iconbtn.close:hover{background:var(--danger-soft);color:var(--danger)}
+  .iconbtn svg{width:15px;height:15px;display:block}
+
+  /* ---------- 页签 ---------- */
+  .tabs{display:flex;gap:4px;background:var(--soft);border-radius:11px;padding:3px;
+        margin:6px 16px 12px;align-self:flex-start}
+  .tab{border:0;background:transparent;color:var(--ink2);font:inherit;font-size:12px;
+       padding:5px 14px;border-radius:8px;cursor:pointer}
+  .tab.on{background:var(--card);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.06);font-weight:600}
+
+  .body{flex:1;overflow:auto;padding:0 16px 12px;display:flex;flex-direction:column;gap:8px}
+  .body::-webkit-scrollbar{width:0}
+  .page{display:none;flex-direction:column;gap:10px}
+  .page.on{display:flex}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:13px 14px}
+  .card.tight{padding:12px 14px}
+  .h{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+  .h .t{font-size:12px;color:var(--ink3)}
+  .h .s{font-size:11px;color:var(--ink3);margin-left:auto}
+
+  /* ---------- 状态胶囊 ---------- */
+  .chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;
+        border-radius:11px;background:var(--soft);color:var(--ink2);font-size:12px}
+  .chip i{width:6px;height:6px;border-radius:50%;background:var(--ink3);display:block}
+  .chip.run{background:var(--accent-soft);color:var(--accent-text)}
+  .chip.run i{background:var(--accent);animation:pulse 1.6s infinite}
+  .chip.warn{background:var(--amber-soft);color:var(--amber)}
+  .chip.warn i{background:var(--amber)}
+  .chip.err{background:var(--danger-soft);color:var(--danger)}
+  .chip.err i{background:var(--danger)}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+
+  /* ---------- 污染度 ---------- */
+  .poll{display:flex;align-items:flex-end;gap:6px;margin:2px 0 7px}
+  .poll .v{font-size:32px;font-weight:700;line-height:1;letter-spacing:-1px}
+  .poll .u{font-size:12px;color:var(--ink3);padding-bottom:4px}
+  .poll .d{margin-left:auto;font-size:11px;color:var(--ink3);padding-bottom:4px}
+  .bar{position:relative;height:10px;border-radius:5px;background:var(--inset);overflow:visible}
+  .bar .fill{position:absolute;inset:0 auto 0 0;border-radius:5px;background:var(--accent);
+             transition:width .6s ease, background .3s}
+  .bar .mk{position:absolute;top:-3px;bottom:-3px;width:2px;border-radius:1px}
+  .bar .mk.low{background:var(--danger)}
+  .bar .mk.high{background:var(--amber)}
+  .bar .mk span{position:absolute;left:50%;transform:translateX(-50%);white-space:nowrap;
+                font-size:10px;top:15px;color:var(--ink3)}
+  .bar .mk.low span{color:var(--danger)} .bar .mk.high span{color:var(--amber)}
+  .scale{display:flex;justify-content:space-between;margin-top:20px;font-size:10px;color:var(--ink3)}
+  .rule{display:flex;gap:8px;margin-top:9px;font-size:11px;color:var(--ink3)}
+  .rule b{color:var(--ink2);font-weight:600}
+
+  /* ---------- 开关行 ---------- */
+  .row{display:flex;align-items:center;gap:10px;padding:7px 0}
+  .row+.row{border-top:1px solid var(--line)}
+  .row .lb{font-size:13px;color:var(--ink)}
+  .row .sub{font-size:11px;color:var(--ink3);margin-top:2px}
+  .sw{margin-left:auto;width:40px;height:22px;border-radius:11px;background:var(--inset);
+      position:relative;cursor:pointer;border:0;padding:0;transition:background .18s;flex:0 0 auto}
+  .sw::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
+             background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:left .18s}
+  .sw.on{background:var(--accent)} .sw.on::after{left:20px}
+  .cd{font-size:10px;color:var(--accent-text);background:var(--accent-soft);
+      border-radius:6px;padding:2px 6px;margin-left:8px}
+
+  /* ---------- 主按钮 ---------- */
+  .acts{display:flex;gap:8px}
+  .btn{height:40px;border-radius:12px;border:0;font:inherit;font-size:14px;font-weight:700;
+       cursor:pointer;flex:1}
+  .btn.primary{background:var(--accent);color:#fff}
+  .btn.primary:hover{background:var(--accent-hi)}
+  .btn.danger{background:var(--danger-soft);color:var(--danger);border:1px solid var(--danger-line)}
+  .btn.ghost{flex:0 0 54px;background:var(--soft);color:var(--ink2);border:1px solid var(--line);font-weight:400;font-size:13px}
+
+  /* ---------- 状态机 ---------- */
+  .flow{width:100%;height:158px;display:block}
+  .flow .box{fill:var(--soft);stroke:var(--line2);stroke-width:1}
+  .flow .box.on{fill:var(--accent-soft);stroke:var(--accent);stroke-width:1.6}
+  .flow .lbl{fill:var(--ink2);font-size:11px;font-family:"Microsoft YaHei UI",sans-serif}
+  .flow .box.on+.lbl,.flow text.on{fill:var(--accent-text)}
+  .flow .sub{fill:var(--ink3);font-size:9.5px;font-family:"Microsoft YaHei UI",sans-serif}
+  .flow .ln{stroke:var(--line2);stroke-width:1.4;fill:none}
+  .flow .ln.dash{stroke-dasharray:4 4;stroke:var(--ink3);opacity:.55}
+  .flow .dot{fill:var(--accent)}
+  .flow .dotp{fill:var(--accent);animation:pulse 1.4s infinite}
+
+  /* ---------- 统计 ---------- */
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .st .k{font-size:11px;color:var(--ink3);display:flex;align-items:center;gap:5px}
+  .st .v{font-size:16px;font-weight:700;margin-top:3px}
+  .st .v small{font-size:11px;font-weight:400;color:var(--ink3);margin-left:2px}
+  .st .k em{width:5px;height:5px;border-radius:50%;display:block}
+
+  /* ---------- 日志 ---------- */
+  .log{font-family:Consolas,monospace;font-size:11.5px;line-height:1.55;color:var(--ink2);
+       height:96px;overflow:hidden;display:flex;flex-direction:column;gap:1px}
+  .log b{color:var(--accent-text);font-weight:400}
+  .log .dim{color:var(--ink3)}
+
+  /* ---------- 底部状态条 ---------- */
+  .sbar{display:flex;align-items:center;gap:8px;padding:7px 16px;border-top:1px solid var(--line);
+        background:var(--page);font-size:11.5px;color:var(--ink3);overflow:hidden;white-space:nowrap}
+  .sbar .t{flex:0 0 auto;font-size:11px}
+  .sbar .m{overflow:hidden;text-overflow:ellipsis;color:var(--ink2)}
+  .sbar .m b{color:var(--accent-text);font-weight:400}
+
+  /* ---------- 设置页 ---------- */
+  .grp{border-top:1px solid var(--line);padding-top:12px;margin-top:2px}
+  .grp:first-child{border-top:0;padding-top:0}
+  .gt{font-size:11px;color:var(--ink3);margin-bottom:9px;display:flex}
+  .gt span{margin-left:auto;font-size:10.5px}
+  .seg{display:flex;gap:3px;background:var(--soft);border-radius:9px;padding:3px}
+  .seg button{border:0;background:transparent;font:inherit;font-size:12px;color:var(--ink2);
+              padding:6px 0;border-radius:7px;cursor:pointer;flex:1}
+  .seg button.on{background:var(--card);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+  .num{display:inline-flex;align-items:center;gap:2px;background:var(--soft);border-radius:9px;padding:2px}
+  .num button{width:26px;height:26px;border:0;border-radius:7px;background:transparent;
+              color:var(--ink2);font-size:15px;cursor:pointer;line-height:1}
+  .num button:hover{background:var(--inset)}
+  .num .v{min-width:52px;text-align:center;font-size:13px;font-weight:600}
+  .field{display:flex;align-items:center;gap:10px;margin-bottom:9px}
+  .field .n{font-size:13px;color:var(--ink)}
+  .field .tail{font-size:11px;color:var(--ink3);margin-left:auto}
+  select{font:inherit;font-size:12px;color:var(--ink);background:var(--soft);border:1px solid var(--line);
+         border-radius:9px;padding:6px 8px;outline:0}
+  .chips{display:flex;gap:6px;margin-left:auto}
+  .chips button{width:38px;height:28px;border-radius:14px;border:1px solid var(--line2);
+                background:transparent;color:var(--ink2);font:inherit;font-size:12px;cursor:pointer}
+  .chips button.on{color:#fff;border-color:transparent}
+  .foot{display:flex;gap:8px;padding:10px 16px 14px;border-top:1px solid var(--line);background:var(--page)}
+  .foot .btn{height:38px;font-size:13px}
+  .foot .ghost{flex:0 0 auto;padding:0 14px;background:transparent;border:1px solid var(--line)}
+
+  /* ---------- 说明栏 ---------- */
+  .notes{width:300px;font-size:12.5px;color:var(--ink2);line-height:1.75}
+  .notes h1{font-size:15px;color:var(--ink);margin:0 0 4px}
+  .notes .muted{color:var(--ink3);font-size:11.5px;margin-bottom:16px}
+  .notes h2{font-size:11px;color:var(--ink3);letter-spacing:.6px;text-transform:uppercase;
+            margin:18px 0 6px;font-weight:600}
+  .notes ul{margin:0;padding-left:16px}
+  .notes li{margin:3px 0}
+  .notes code{background:var(--soft);border-radius:4px;padding:1px 5px;font-size:11px;
+              font-family:Consolas,monospace;color:var(--ink)}
+  @media (max-width:900px){ .notes{display:none} }
+</style>
+</head>
+<body>
+
+<div class="win">
+  <!-- ============ 标题栏 ============ -->
+  <div class="hd">
+    <div class="logo">T</div>
+    <div class="name">TBH小助手</div>
+    <div class="spacer"></div>
+    <button class="iconbtn" id="pin" title="置顶">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M6 1.8h4M6.6 2v3.2L4.4 7.6v1.6h7.2V7.6L9.4 5.2V2"/>
+        <path d="M8 9.2v4.6"/>
+      </svg>
+    </button>
+    <button class="iconbtn" id="mini" title="最小化">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M3.5 8.5h9"/>
+      </svg>
+    </button>
+    <button class="iconbtn close" title="关闭">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M4 4l8 8M12 4l-8 8"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- ============ 页签 ============ -->
+  <div class="tabs">
+    <button class="tab on" data-page="home">主页</button>
+    <button class="tab" data-page="set">设置</button>
+  </div>
+
+  <div class="body">
+    <!-- ==================== 主页 ==================== -->
+    <div class="page on" id="page-home">
+
+      <!-- 污染度 -->
+      <div class="card">
+        <div class="h">
+          <span class="chip run" id="chip"><i></i><span id="chiptext">刷装备</span></span>
+          <span class="s" id="chipsub">第 1 章 · 折磨 1-1</span>
+        </div>
+        <div class="poll">
+          <span class="v mono" id="pv">312</span>
+          <span class="u">污染度</span>
+          <span class="d mono" id="pd">+6 / 次</span>
+        </div>
+        <div class="bar">
+          <div class="fill" id="fill" style="width:52%"></div>
+          <div class="mk low" id="mkl" style="left:16.6%"><span>100</span></div>
+          <div class="mk high" id="mkh" style="left:66.6%"><span>400</span></div>
+        </div>
+        <div class="scale"><span class="mono">0</span><span class="mono">600</span></div>
+        <div class="rule">
+          <span>低于 <b>100</b> 去刷装备</span>
+          <span style="margin-left:auto">高于 <b>400</b> 回刷瘟疫</span>
+        </div>
+      </div>
+
+      <!-- 开关 -->
+      <div class="card tight">
+        <div class="row" style="padding-top:2px">
+          <div>
+            <div class="lb">自动开宝箱</div>
+            <div class="sub">战斗画面出现宝箱就点</div>
+          </div>
+          <button class="sw on" data-sw="chest"></button>
+        </div>
+        <div class="row">
+          <div>
+            <div class="lb">自动腐蚀装备</div>
+            <div class="sub">每 3 分钟进魔方腐蚀一次</div>
+          </div>
+          <span class="cd mono" id="cd">02:41</span>
+          <button class="sw on" data-sw="corrupt"></button>
+        </div>
+      </div>
+
+      <!-- 主操作 -->
+      <div class="acts">
+        <button class="btn primary" id="go">开始  F10</button>
+        <button class="btn danger" id="stop">停止  F9</button>
+        <button class="btn ghost">自检</button>
+      </div>
+
+      <!-- 统计 -->
+      <div class="card">
+        <div class="h"><span class="t">运行统计</span><span class="s mono" id="uptime">本次 01:23:45</span></div>
+        <div class="stats">
+          <div class="st"><div class="k"><em style="background:var(--accent)"></em>装备本宝箱</div><div class="v">12<small>个</small></div></div>
+          <div class="st"><div class="k"><em style="background:var(--danger)"></em>瘟疫本宝箱</div><div class="v">5<small>个</small></div></div>
+          <div class="st"><div class="k"><em style="background:var(--amber)"></em>获得腐蚀</div><div class="v">+37</div></div>
+        </div>
+      </div>
+
+      <!-- 日志 -->
+      <div class="card tight">
+        <div class="log">
+          <div><span class="dim">01:23:12</span> <b>腐蚀</b> 稀有度 灰/绿/蓝，共 9 格</div>
+          <div><span class="dim">01:20:04</span> 污染度 412 → 高于 400，回刷瘟疫</div>
+          <div><span class="dim">01:18:40</span> <b>宝箱</b> 瘟疫本 +1，累计 5</div>
+          <div><span class="dim">01:15:02</span> 装备本刷了 6 轮，污染度 78 → 低于 100</div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- ==================== 设置 ==================== -->
+    <div class="page" id="page-set">
+
+      <div class="card">
+        <div class="grp">
+          <div class="gt">污染度阈值<span>运行中也能改</span></div>
+          <div class="field">
+            <span class="n">低于</span>
+            <div class="num"><button data-step="-10">−</button><span class="v">100</span><button data-step="10">+</button></div>
+            <span class="tail">去刷装备</span>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <span class="n">高于</span>
+            <div class="num"><button data-step="-10">−</button><span class="v">400</span><button data-step="10">+</button></div>
+            <span class="tail">回刷瘟疫</span>
+          </div>
+        </div>
+
+        <div class="grp">
+          <div class="gt">刷装备关卡<span>没装备可腐蚀时来刷</span></div>
+          <div class="seg" style="margin-bottom:8px">
+            <button>普通</button><button>噩梦</button><button>地狱</button><button class="on">折磨</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <div class="seg" style="flex:1"><button class="on">1 章</button><button>2 章</button><button>3 章</button></div>
+            <select><option>1-1</option><option>1-2</option><option>1-3</option></select>
+          </div>
+        </div>
+
+        <div class="grp">
+          <div class="gt">瘟疫关卡</div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <div class="seg" style="flex:1"><button>噩梦</button><button>地狱</button><button class="on">折磨</button></div>
+            <span style="font-size:12px;color:var(--ink2)">强度</span>
+            <div class="num"><button>−</button><span class="v">2</span><button>+</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="grp">
+          <div class="gt">自动腐蚀</div>
+          <div class="field">
+            <span class="n">每隔</span>
+            <div class="num"><button>−</button><span class="v">3</span><button>+</button></div>
+            <span class="tail">分钟腐蚀一次</span>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <span class="n">腐蚀稀有度</span>
+            <div class="chips">
+              <button class="on" style="background:#8B8579">灰</button>
+              <button class="on" style="background:#6E9B5E">绿</button>
+              <button class="on" style="background:#5C8BB8">蓝</button>
+              <button>金</button><button>红</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grp">
+          <div class="gt">通用</div>
+          <div class="field">
+            <span class="n">截图间隔</span>
+            <div class="num"><button>−</button><span class="v">1.2</span><button>+</button></div>
+            <span class="tail">秒，越小越灵敏越占 CPU</span>
+          </div>
+          <div class="row">
+            <div><div class="lb">自动更新</div><div class="sub">启动时检查新版本</div></div>
+            <button class="sw on" data-sw="update"></button>
+          </div>
+          <div class="row">
+            <div><div class="lb">主题</div></div>
+            <div class="seg" style="margin-left:auto;width:186px">
+              <button class="on">浅色</button><button>深色</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 底部状态条 ============ -->
+  <div class="sbar" id="sbar">
+    <span class="t mono">01:23:12</span>
+    <span class="m"><b>腐蚀</b> 稀有度 灰/绿/蓝，共 9 格</span>
+  </div>
+
+  <!-- ============ 底栏（仅设置页） ============ -->
+  <div class="foot" id="foot" style="display:none">
+    <button class="btn ghost">恢复默认</button>
+    <button class="btn primary">保存</button>
+  </div>
+</div>
+
+<!-- ============ 说明 ============ -->
+<div class="notes">
+  <h1>界面设计 v3</h1>
+  <div class="muted">左边是可点的示例：页签、开关、「开始/停止」都能试。</div>
+
+  <h2>这次改了</h2>
+  <ul>
+    <li>去掉顶部「配置」按钮，配置挪进<b>设置</b>页</li>
+    <li>关闭左边加了<b>最小化</b>，置顶改成图钉图标</li>
+    <li>标题旁不再显示版本号</li>
+    <li>宝箱分<b>装备本 / 瘟疫本</b>两个数</li>
+    <li>运行时长和统计放在同一张卡</li>
+    <li>当前状态用胶囊 + 一行说明，不再画流程图</li>
+    <li>自动开宝箱、自动腐蚀都是开关，留在主页</li>
+  </ul>
+
+  <h2>设置页</h2>
+  <ul>
+    <li>污染度阈值（低于 / 高于）</li>
+    <li>刷装备关卡、瘟疫关卡</li>
+    <li>腐蚀间隔、腐蚀稀有度</li>
+    <li>截图间隔、自动更新、主题</li>
+  </ul>
+</div>
+
+<script>
+  // 页签
+  document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+    document.querySelectorAll('.page').forEach(p =>
+      p.classList.toggle('on', p.id === 'page-' + t.dataset.page));
+    document.getElementById('foot').style.display =
+      t.dataset.page === 'set' ? 'flex' : 'none';
+    document.getElementById('sbar').style.display =
+      t.dataset.page === 'set' ? 'none' : 'flex';
+  });
+
+  // 开关
+  document.querySelectorAll('.sw').forEach(s => s.onclick = () => s.classList.toggle('on'));
+
+  // 置顶按钮
+  const pin = document.getElementById('pin');
+  pin.onclick = () => pin.classList.toggle('on');
+
+  // 数值步进
+  document.querySelectorAll('.num button').forEach(b => b.onclick = () => {
+    const v = b.parentNode.querySelector('.v');
+    const step = Number(b.dataset.step || 1) * (b.textContent === '+' ? 1 : -1);
+    const cur = parseFloat(v.textContent);
+    const next = Math.max(0, +(cur + step).toFixed(1));
+    v.textContent = Number.isInteger(next) ? next : next.toFixed(1);
+  });
+
+  // 稀有度 / 分段
+  document.querySelectorAll('.chips button').forEach(b => b.onclick = () => {
+    b.classList.toggle('on');
+    b.style.background = b.classList.contains('on') ? (b.dataset.c || b.style.background || '#8B8579') : 'transparent';
+  });
+  document.querySelectorAll('.seg').forEach(seg => seg.querySelectorAll('button').forEach(b =>
+    b.onclick = () => seg.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b))));
+
+  // ---- 演示：开始后轮转状态 ----
+  const state = {pollution: 312, running: false, phase: 'judge', timer: null, sec: 12};
+  const chip = document.getElementById('chip');
+  const chiptext = document.getElementById('chiptext');
+  const chipsub = document.getElementById('chipsub');
+  const pv = document.getElementById('pv');
+  const fill = document.getElementById('fill');
+  const uptime = document.getElementById('uptime');
+  const cdEl = document.getElementById('cd');
+
+  function paint() {
+    const p = state.pollution;
+    pv.textContent = Math.round(p);
+    fill.style.width = Math.min(100, p / 600 * 100) + '%';
+    fill.style.background = p > 400 ? 'var(--amber)' : p < 100 ? 'var(--danger)' : 'var(--accent)';
+    const map = {judge: '判定中', farm: '刷装备', plague: '刷瘟疫', corrupt: '腐蚀材料', idle: '空闲'};
+    if (state.running) {
+      chip.className = 'chip ' + (state.phase === 'plague' ? 'warn' : 'run');
+      chiptext.textContent = map[state.phase];
+      chipsub.textContent = state.phase === 'farm' ? '第 1 章 · 折磨 1-1'
+                            : state.phase === 'plague' ? '折磨 · 强度 2'
+                            : state.phase === 'corrupt' ? '魔方 · 灰/绿/蓝' : '下一次判断 12 秒';
+    } else {
+      chip.className = 'chip';
+      chiptext.textContent = '空闲';
+      chipsub.textContent = '点「开始」后自动跑';
+    }
+  }
+
+  function tick() {
+    if (!state.running) return;
+    state.sec--;
+    if (state.sec <= 0) {
+      const p = state.pollution;
+      if (state.phase === 'judge') state.phase = p < 100 ? 'farm' : p > 400 ? 'plague' : 'farm';
+      else if (state.phase === 'farm' || state.phase === 'plague') state.phase = 'corrupt';
+      else state.phase = 'judge';
+      state.sec = state.phase === 'judge' ? 12 : 6;
+      if (state.phase === 'farm') state.pollution = Math.min(600, p + 4);
+      if (state.phase === 'plague') state.pollution = Math.max(0, p - 6);
+      paint();
+    }
+    const label = {judge: '判定中', farm: '刷装备中', plague: '刷瘟疫中', corrupt: '腐蚀中'}[state.phase];
+    chipsub.textContent = label + ' · ' + state.sec + ' 秒后下一步';
+  }
+
+  document.getElementById('go').onclick = () => {
+    state.running = true; state.phase = 'judge'; state.sec = 12;
+    clearInterval(state.timer);
+    state.timer = setInterval(tick, 1000);
+    paint();
+  };
+  document.getElementById('stop').onclick = () => {
+    state.running = false; clearInterval(state.timer);
+    paint();
+  };
+  paint();
+
+  // 腐蚀倒计时（纯装饰）
+  let cd = 161;
+  setInterval(() => {
+    if (!document.querySelector('[data-sw="corrupt"]').classList.contains('on')) {
+      cdEl.textContent = '已关闭'; cdEl.style.opacity = .45; return;
+    }
+    cdEl.style.opacity = 1;
+    cd = (cd + 59) % 180;
+    cdEl.textContent = String(Math.floor(cd / 60)).padStart(2, '0') + ':' +
+                       String(cd % 60).padStart(2, '0');
+  }, 1000);
+</script>
+</body>
+</html>

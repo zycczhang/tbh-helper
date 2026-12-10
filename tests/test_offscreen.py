@@ -170,6 +170,40 @@ class TestNavigation(unittest.TestCase):
         self.assertLess(y, 676)          # 还在文字上方
         self.assertGreater(y, 676 - 50)  # 但比 50px 低，落在旗子上
 
+    def test_plague_parks_mouse_after_click(self):
+        """点完瘟疫节点要把鼠标挪开，不然悬停弹窗会挡住污染度数字。"""
+        eng = make_engine(fixture("portal_plague.png"))
+        eng.hwnd = 1
+        eng.open_portal = lambda: True
+        eng.select_difficulty = lambda n: True
+        eng.select_tab = lambda n: True
+        eng.set_plague_strength = lambda n: True
+        eng._pause = lambda *a, **k: None
+        eng._map_items = lambda: (None,
+                                  [{"cx": 1008, "cy": 676,
+                                    "text": "折磨瘟疫之地"}], None)
+        order = []
+
+        def click(x, y, why=""):
+            order.append(("click", why))
+            return True
+
+        eng._click_at = click
+        orig_size, orig_pos = engmod.winapi.client_size, engmod.winapi.set_cursor_pos
+        engmod.winapi.client_size = lambda h: (1212, 1115)
+        engmod.winapi.client_to_screen = lambda h, x, y: (x, y)
+        engmod.winapi.set_cursor_pos = lambda *a: order.append(("move", a))
+        try:
+            self.assertTrue(eng.start_plague_level())
+        finally:
+            engmod.winapi.client_size = orig_size
+            engmod.winapi.set_cursor_pos = orig_pos
+        self.assertEqual(order[0][1], "瘟疫节点")
+        self.assertEqual(order[-1][0], "move")
+        # 挪到左上角空地，不是节点附近
+        self.assertLess(order[-1][1][0], 1212 * 0.2)
+        self.assertLess(order[-1][1][1], 1115 * 0.2)
+
     def test_start_plague_keeps_portal_open(self):
         """回瘟疫后传送门留着，污染度实时看得到。"""
         eng = make_engine(fixture("portal_plague.png"))
@@ -364,6 +398,21 @@ class TestChests(unittest.TestCase):
         self.assertLess(abs(xs[0] - 558), 20, found)
         self.assertLess(abs(xs[1] - 637), 20, found)
 
+    def test_blue_chest(self):
+        """蓝色品质箱子的边框是浅蓝不是白，照样得认出来。"""
+        found = vision.find_chests(fixture("battle_blue_chest.png"))
+        self.assertEqual(len(found), 1, found)
+        cx, cy, ww, hh = found[0]
+        self.assertLess(abs(cx - 597), 12, found)
+        self.assertLess(abs(cy - 929), 12, found)
+        self.assertTrue(60 <= ww <= 90, found)
+
+    def test_blue_chest_in_panel_band(self):
+        """面板开着时从 0.81 往下扫，蓝箱子也在那条带子里。"""
+        found = vision.find_chests(fixture("battle_blue_chest.png"),
+                                   y0_ratio=0.81)
+        self.assertEqual(len(found), 1, found)
+
     def test_chest_behind_portal(self):
         """传送门开着时战斗还在跑，宝箱照样能识别出来。"""
         found = vision.find_chests(fixture("portal_plague.png"))
@@ -426,6 +475,18 @@ class TestCubeGrid(unittest.TestCase):
         self.assertEqual(got, ["灰", "绿", "蓝", "金", "红",
                                None, None, None, None])
 
+    def test_live_four_grey_five_gold(self):
+        """实机截图：前 4 格是灰装、后 5 格是金装。
+
+        老实现取格子外圈的颜色，会扫到隔壁格子的金色描边，
+        9 格全判成金，灰装还被当成「勾选外」右键退回了背包。
+        """
+        eng = make_engine(fixture("cube_live_4grey_5gold.png"))
+        auto = {"cx": 946, "cy": 665}
+        got = [vision.cell_rarity(eng._capture().crop(box))
+               for _cx, _cy, box in eng._cube_slots(auto)]
+        self.assertEqual(got, ["灰"] * 4 + ["金"] * 5)
+
     def test_slot_geometry_from_auto_fill(self):
         eng = make_engine(fixture("cube_corrupt.png"))
         auto = {"cx": 946, "cy": 668}
@@ -487,7 +548,7 @@ class TestCubeGrid(unittest.TestCase):
         eng._evict_unwanted = lambda auto, wanted: (1, 2)
         clicks = []
         eng._click_at = lambda x, y, why="": clicks.append(why) or True
-        self.assertIsNone(eng.corrupt_once())
+        self.assertIsNone(eng.corrupt_all())
         self.assertFalse(any("确认腐蚀" in c for c in clicks), clicks)
 
     def test_corrupt_clicks_confirm_at_right_of_auto_fill(self):
@@ -501,7 +562,7 @@ class TestCubeGrid(unittest.TestCase):
         eng.cube_slots = lambda img=None: (None, ["灰"] * 9)
         clicks = []
         eng._click_at = lambda x, y, why="": clicks.append((x, y, why)) or True
-        self.assertEqual(eng.corrupt_once(), 0)
+        self.assertEqual(eng.corrupt_all(max_rounds=1), 0)
         confirm = [c for c in clicks if "确认腐蚀" in c[2]]
         self.assertEqual(len(confirm), 1, clicks)
         self.assertEqual(confirm[0][0], 946 + engmod.CUBE_CONFIRM_DX)
@@ -553,14 +614,14 @@ class TestCorruptRefill(unittest.TestCase):
             (None, ["蓝"] * 9), (None, ["蓝"] * 9),
             (None, ["灰"] * 3 + [None] * 6), (None, ["灰"] * 3 + [None] * 6),
         ])
-        self.assertEqual(eng.corrupt_once(), 60)
+        self.assertEqual(eng.corrupt_all(max_rounds=1), 60)
         self.assertEqual(eng.clicks.count("自动填充"), 2, eng.clicks)
         self.assertEqual(eng.clicks.count("确认腐蚀"), 1, eng.clicks)
 
     def test_gives_up_when_only_unwanted_keeps_coming(self):
         """退回去的又原样填回来 = 背包里就剩这些，才判没装备。"""
         eng = self._eng([(None, ["蓝"] * 9)] * 4)
-        self.assertIsNone(eng.corrupt_once())
+        self.assertIsNone(eng.corrupt_all())
         self.assertNotIn("确认腐蚀", eng.clicks)
         self.assertGreaterEqual(eng.clicks.count("自动填充"), 2, eng.clicks)
 
@@ -569,13 +630,57 @@ class TestCorruptRefill(unittest.TestCase):
         eng = self._eng([
             (None, [None] * 9), (None, ["灰"] * 9), (None, ["灰"] * 9),
         ])
-        self.assertEqual(eng.corrupt_once(), 60)
+        self.assertEqual(eng.corrupt_all(max_rounds=1), 60)
         self.assertEqual(eng.clicks.count("确认腐蚀"), 1, eng.clicks)
 
     def test_empty_bag_still_not_counted(self):
         eng = self._eng([(None, [None] * 9)] * 3)
-        self.assertIsNone(eng.corrupt_once())
+        self.assertIsNone(eng.corrupt_all())
         self.assertNotIn("确认腐蚀", eng.clicks)
+
+
+class TestCorruptUntilEmpty(unittest.TestCase):
+    """到点之后要一直腐蚀到没有能腐蚀的装备，而不是腐蚀一轮九宫格就走。"""
+
+    def _eng(self, seq, readings):
+        eng = make_engine(fixture("cube_corrupt.png"))
+        eng._pause = lambda *a, **k: None
+        eng.open_cube = lambda: True
+        eng.read_pollution = (lambda img=None, ui=None:
+                              readings.pop(0) if readings else 400)
+        eng._select_cube_mode = lambda n: True
+        eng._find_auto_fill = lambda img=None: {"cx": 946, "cy": 668}
+        eng._evict_unwanted = lambda auto, wanted: (0, 0)
+        eng.cfg["corrupt"]["rarities"] = ["灰"]
+        eng.clicks = []
+        eng._click_at = (lambda x, y, why="":
+                         eng.clicks.append(why) or True)
+        eng.cube_slots = slots_seq(seq)
+        eng.closed = []
+        eng.close_panels = lambda: eng.closed.append(1)
+        return eng
+
+    def test_keeps_corrupting_until_grid_runs_out(self):
+        """填 → 腐蚀 → 再填 → 再腐蚀，直到自动填充填不进能腐蚀的为止。"""
+        eng = self._eng([
+            (None, ["灰"] * 9), (None, ["灰"] * 9), (None, ["灰"] * 9),
+            (None, ["灰"] * 3 + [None] * 6), (None, ["灰"] * 3 + [None] * 6),
+            (None, ["灰"] * 3 + [None] * 6),
+            (None, [None] * 9), (None, [None] * 9),
+        ], readings=[500, 560, 590])
+        self.assertEqual(eng.corrupt_all(), 90)
+        self.assertEqual(eng.clicks.count("确认腐蚀"), 2, eng.clicks)
+        self.assertEqual(eng.stats["corrupt_runs"], 2)
+        self.assertEqual(eng.stats["corrupt_gain"], 90)
+        self.assertEqual(len(eng.closed), 1, "面板只该在最后关一次")
+
+    def test_round_cap_stops_runaway_loop(self):
+        """背包一直补货时也不能无限腐蚀，到上限就停，等下一次定时。"""
+        eng = self._eng([(None, ["灰"] * 9)], readings=[500])
+        eng.read_pollution = lambda img=None, ui=None: 500
+        self.assertEqual(eng.corrupt_all(max_rounds=3), 0)
+        self.assertEqual(eng.clicks.count("确认腐蚀"), 3, eng.clicks)
+        self.assertEqual(eng.stats["corrupt_runs"], 3)
 
 
 class TestStopRequested(unittest.TestCase):
@@ -794,30 +899,34 @@ class TestFarmCycle(unittest.TestCase):
         self.assertEqual(eng._handle_pollution(600, 30, 120), 30)
         self.assertEqual(called, ["plague"])
 
-    def test_corrupt_when_not_farming(self):
+    def test_low_pollution_never_corrupts(self):
+        """腐蚀不再由污染度触发，只走「自动腐蚀装备」的定时开关。"""
         eng = self._eng()
-        eng.corrupt_once = lambda: 16
-        self.assertEqual(eng._handle_pollution(300, 30, 120), 30)
-
-    def test_corrupt_then_farm_wait_while_farming(self):
-        eng = self._eng()
-        eng._farming = True
-        eng.corrupt_once = lambda: 16
+        eng.corrupt_all = lambda: (_ for _ in ()).throw(
+            AssertionError("污染度低不该顺手腐蚀"))
+        eng.start_farm_level = lambda: True
         self.assertEqual(eng._handle_pollution(300, 30, 120), 120)
 
-    def test_no_rarity_selected_does_not_farm(self):
-        """一个稀有度都没勾时不能当成「没装备」，更不能跑去刷装备关卡。"""
+    def test_farming_keeps_interval(self):
+        eng = self._eng()
+        eng._farming = True
+        eng.start_farm_level = lambda: (_ for _ in ()).throw(
+            AssertionError("已经在刷了，不该重新进"))
+        self.assertEqual(eng._handle_pollution(300, 30, 120), 120)
+
+    def test_no_rarity_selected_still_uses_threshold(self):
+        """稀有度没勾只影响腐蚀本身，不该影响刷装备的判断。"""
         eng = self._eng()
         eng.cfg["corrupt"]["rarities"] = []
-        eng.corrupt_once = lambda: (_ for _ in ()).throw(
+        eng.corrupt_all = lambda: (_ for _ in ()).throw(
             AssertionError("没勾稀有度就别去开魔方"))
-        eng.start_farm_level = lambda: (_ for _ in ()).throw(
-            AssertionError("没勾稀有度不该去刷装备"))
-        self.assertEqual(eng._handle_pollution(300, 30, 120), 30)
+        started = []
+        eng.start_farm_level = lambda: started.append(1) or True
+        self.assertEqual(eng._handle_pollution(300, 30, 120), 120)
+        self.assertEqual(started, [1])
 
     def test_no_gear_goes_farming(self):
         eng = self._eng()
-        eng.corrupt_once = lambda: None
 
         def fake_start():
             eng._farming = True
@@ -830,14 +939,14 @@ class TestFarmCycle(unittest.TestCase):
     def test_keep_farming_does_not_reenter_level(self):
         eng = self._eng()
         eng._farming = True
-        eng.corrupt_once = lambda: 0
+        eng.corrupt_all = lambda: 0
         eng.start_farm_level = lambda: (_ for _ in ()).throw(
             AssertionError("已经在刷装备关卡里了，不该重新进"))
         self.assertEqual(eng._handle_pollution(300, 30, 120), 120)
 
     def test_middle_value_only_waits(self):
         eng = self._eng()
-        eng.corrupt_once = lambda: (_ for _ in ()).throw(AssertionError("不该腐蚀"))
+        eng.corrupt_all = lambda: (_ for _ in ()).throw(AssertionError("不该腐蚀"))
         eng.start_plague_level = lambda: (_ for _ in ()).throw(AssertionError("不该回瘟疫"))
         self.assertEqual(eng._handle_pollution(450, 30, 120), 30)
 
@@ -866,6 +975,40 @@ class TestFarmCycle(unittest.TestCase):
         self.assertEqual(eng._run_state(), engmod.STATE_FARM)
 
 
+class TestPollAndCorruptTimer(unittest.TestCase):
+    """污染度就地读、自动腐蚀按自己的节奏走。"""
+
+    def test_poll_reads_whichever_panel_is_open(self):
+        eng = make_engine(fixture("cube_corrupt.png"))
+        eng.identify = lambda img: "cube"
+        eng.read_pollution = lambda img=None, ui=None: 321
+        eng.open_portal = lambda: (_ for _ in ()).throw(
+            AssertionError("魔方开着时不该再去开传送门"))
+        self.assertEqual(eng.poll(), 321)
+
+    def test_poll_falls_back_to_portal(self):
+        eng = make_engine(fixture("battle_no_menu.png"))
+        eng.identify = lambda img: "battle"
+        eng.open_portal = lambda: True
+        eng.read_pollution = lambda img=None, ui=None: 88
+        self.assertEqual(eng.poll(), 88)
+
+    def test_auto_corrupt_timer_follows_config(self):
+        cfg = config.load()
+        cfg["corrupt"]["enabled"] = True
+        cfg["corrupt"]["every_minutes"] = 5
+        eng = engmod.Engine(cfg, None, lambda t, tag="info": None,
+                            lambda s: None)
+        self.assertTrue(eng.corrupt_enabled)
+        self.assertAlmostEqual(eng.corrupt_every, 5)
+        self.assertIsNotNone(eng.next_corrupt)
+
+        cfg["corrupt"]["enabled"] = False
+        eng.sync_auto_corrupt()
+        self.assertFalse(eng.corrupt_enabled)
+        self.assertIsNone(eng.next_corrupt)
+
+
 class TestStats(unittest.TestCase):
     """统计：开了多少宝箱、腐蚀一共拿到多少污染度。"""
 
@@ -888,8 +1031,23 @@ class TestStats(unittest.TestCase):
         finally:
             vision.find_chests = orig
         self.assertEqual(len(opened), 2, opened)
-        self.assertEqual(eng.stats["chests"], 2)
-        self.assertEqual(got[-1]["chests"], 2)
+        self.assertEqual(eng.stats["chests_farm"], 2)
+        self.assertEqual(got[-1]["chests_farm"], 2)
+
+    def test_chests_split_by_where_we_are(self):
+        """瘟疫本和装备本分开计数。"""
+        eng = self._eng()
+        eng._click_at = lambda x, y, why="": True
+        orig = vision.find_chests
+        vision.find_chests = lambda img, **k: [(500, 950, 70, 48)]
+        try:
+            eng.watch_chests(eng._capture())
+            eng._in_plague = True
+            eng.watch_chests(eng._capture())
+        finally:
+            vision.find_chests = orig
+        self.assertEqual(eng.stats["chests_farm"], 1)
+        self.assertEqual(eng.stats["chests_plague"], 1)
 
     def test_failed_click_not_counted(self):
         eng = self._eng()
@@ -900,7 +1058,7 @@ class TestStats(unittest.TestCase):
             eng.watch_chests(eng._capture())
         finally:
             vision.find_chests = orig
-        self.assertEqual(eng.stats["chests"], 0)
+        self.assertEqual(eng.stats["chests_farm"], 0)
 
     def test_self_check_can_skip_counting(self):
         eng = self._eng()
@@ -911,7 +1069,7 @@ class TestStats(unittest.TestCase):
             self.assertEqual(eng.watch_chests(eng._capture(), count=False), 1)
         finally:
             vision.find_chests = orig
-        self.assertEqual(eng.stats["chests"], 0)
+        self.assertEqual(eng.stats["chests_farm"], 0)
 
     def _cube_eng(self, readings):
         eng = make_engine(fixture("cube_corrupt.png"))
@@ -930,8 +1088,8 @@ class TestStats(unittest.TestCase):
         eng.cube_slots = lambda img=None: (None, ["灰"] * 9)
         got = []
         eng.on_stats = got.append
-        self.assertEqual(eng.corrupt_once(), 60)
-        self.assertEqual(eng.corrupt_once(), 60)
+        self.assertEqual(eng.corrupt_all(max_rounds=1), 60)
+        self.assertEqual(eng.corrupt_all(max_rounds=1), 60)
         self.assertEqual(eng.stats["corrupt_gain"], 120)
         self.assertEqual(eng.stats["corrupt_runs"], 2)
         self.assertEqual(got[-1]["corrupt_gain"], 120)
@@ -939,7 +1097,7 @@ class TestStats(unittest.TestCase):
     def test_corrupt_empty_grid_not_counted(self):
         eng = self._cube_eng([500, 500])
         eng.cube_slots = lambda img=None: (None, [None] * 9)
-        self.assertIsNone(eng.corrupt_once())
+        self.assertIsNone(eng.corrupt_all())
         self.assertEqual(eng.stats["corrupt_gain"], 0)
         self.assertEqual(eng.stats["corrupt_runs"], 0)
 
@@ -951,6 +1109,23 @@ class TestStageValues(unittest.TestCase):
             vals = tbh_helper.stage_values(ch)
             self.assertEqual(vals, ["%d-%d" % (ch, s) for s in range(1, 11)])
             self.assertTrue(all(v.startswith("%d-" % ch) for v in vals))
+
+
+class TestApiSurface(unittest.TestCase):
+    def test_api_exposes_only_methods(self):
+        """Api 对象上不能挂公开属性。
+
+        pywebview 启动时会把 js_api 对象的公开属性递归遍历一遍，
+        只要有一个公开的 App / Window 引用，它就会一路走到
+        window.native.browser.webview 里跨线程碰 COM，窗口直接卡死。
+        """
+        import tbh_app
+        api = tbh_app.Api(None)
+        public = [n for n in vars(api) if not n.startswith("_")]
+        self.assertEqual(public, [])
+        for name in ("snapshot", "toggle_run", "set_toggle", "save_config",
+                     "window_action", "drag_start"):
+            self.assertTrue(callable(getattr(api, name)), name)
 
 
 class TestDefaults(unittest.TestCase):

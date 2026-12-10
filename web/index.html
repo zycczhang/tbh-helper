@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="style.css">
+<title>TBH小助手</title>
+</head>
+<body>
+
+<div class="win">
+  <!-- ============ 标题栏 ============ -->
+  <div class="hd" id="drag">
+    <div class="logo">T</div>
+    <div class="name">TBH小助手</div>
+    <div class="spacer"></div>
+    <button class="iconbtn" id="pin" title="置顶">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M6 1.8h4M6.6 2v3.2L4.4 7.6v1.6h7.2V7.6L9.4 5.2V2"/>
+        <path d="M8 9.2v4.6"/>
+      </svg>
+    </button>
+    <button class="iconbtn" id="mini" title="最小化">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M3.5 8.5h9"/>
+      </svg>
+    </button>
+    <button class="iconbtn close" id="quit" title="关闭">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M4 4l8 8M12 4l-8 8"/>
+      </svg>
+    </button>
+  </div>
+
+  <!-- ============ 页签 ============ -->
+  <div class="tabs">
+    <button class="tab on" data-page="home">主页</button>
+    <button class="tab" data-page="set">设置</button>
+  </div>
+
+  <div class="body">
+    <!-- ==================== 主页 ==================== -->
+    <div class="page on" id="page-home">
+
+      <!-- 污染度 -->
+      <div class="card">
+        <div class="h">
+          <span class="chip" id="chip"><i></i><span id="chiptext">空闲</span></span>
+          <span class="s" id="chipsub">点「开始」后自动跑</span>
+        </div>
+        <div class="poll">
+          <span class="v mono" id="pv">--</span>
+          <span class="u">污染度</span>
+          <span class="d mono" id="pd"></span>
+        </div>
+        <div class="bar">
+          <div class="fill" id="fill" style="width:0%"></div>
+          <div class="mk low" id="mkl"><span id="mklv">100</span></div>
+          <div class="mk high" id="mkh"><span id="mkhv">400</span></div>
+        </div>
+        <div class="scale"><span class="mono">0</span><span class="mono" id="pmax">600</span></div>
+        <div class="rule">
+          <span>低于 <b id="rl">100</b> 去刷装备</span>
+          <span style="margin-left:auto">高于 <b id="rh">400</b> 回刷瘟疫</span>
+        </div>
+      </div>
+
+      <!-- 开关 -->
+      <div class="card tight">
+        <div class="row" style="padding-top:2px">
+          <div>
+            <div class="lb">自动开宝箱</div>
+            <div class="sub">战斗画面出现宝箱就点</div>
+          </div>
+          <button class="sw on" id="sw-chest"></button>
+        </div>
+        <div class="row">
+          <div>
+            <div class="lb">自动腐蚀装备</div>
+            <div class="sub" id="corrupt-sub">每 3 分钟进魔方，腐蚀到没有可腐蚀的装备</div>
+          </div>
+          <span class="cd mono" id="cd"></span>
+          <button class="sw on" id="sw-corrupt"></button>
+        </div>
+      </div>
+
+      <!-- 主操作 -->
+      <div class="acts">
+        <button class="btn primary" id="go">开始  F10</button>
+        <button class="btn danger" id="stop">停止  F9</button>
+        <button class="btn ghost" id="check">自检</button>
+      </div>
+
+      <!-- 统计 -->
+      <div class="card">
+        <div class="h"><span class="t">运行统计</span><span class="s mono" id="uptime">本次 00:00:00</span></div>
+        <div class="stats">
+          <div class="st"><div class="k"><em style="background:var(--accent)"></em>装备本宝箱</div><div class="v" id="st-farm">0<small>个</small></div></div>
+          <div class="st"><div class="k"><em style="background:var(--danger)"></em>瘟疫本宝箱</div><div class="v" id="st-plague">0<small>个</small></div></div>
+          <div class="st"><div class="k"><em style="background:var(--amber)"></em>获得腐蚀</div><div class="v" id="st-gain">+0</div></div>
+        </div>
+      </div>
+
+      <!-- 日志 -->
+      <div class="card tight">
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+
+    <!-- ==================== 设置 ==================== -->
+    <div class="page" id="page-set">
+
+      <div class="card">
+        <div class="grp">
+          <div class="gt">污染度阈值<span>运行中也能改</span></div>
+          <div class="field">
+            <span class="n">低于</span>
+            <div class="num"><button data-num="low" data-step="-10">−</button><span class="v" id="n-low">100</span><button data-num="low" data-step="10">+</button></div>
+            <span class="tail">去刷装备</span>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <span class="n">高于</span>
+            <div class="num"><button data-num="high" data-step="-10">−</button><span class="v" id="n-high">400</span><button data-num="high" data-step="10">+</button></div>
+            <span class="tail">回刷瘟疫</span>
+          </div>
+        </div>
+
+        <div class="grp">
+          <div class="gt">刷装备关卡<span>低于下限时刷这里</span></div>
+          <div class="seg" id="seg-diff">
+            <button data-v="普通">普通</button><button data-v="噩梦">噩梦</button><button data-v="地狱">地狱</button><button data-v="折磨">折磨</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:8px">
+            <div class="seg" style="flex:1" id="seg-chap">
+              <button data-v="1">1 章</button><button data-v="2">2 章</button><button data-v="3">3 章</button>
+            </div>
+            <select id="stage"></select>
+          </div>
+        </div>
+
+        <div class="grp">
+          <div class="gt">瘟疫关卡<span>高于上限时回这里</span></div>
+          <div style="display:flex;gap:8px;align-items:center">
+            <div class="seg" style="flex:1" id="seg-plague">
+              <button data-v="噩梦">噩梦</button><button data-v="地狱">地狱</button><button data-v="折磨">折磨</button>
+            </div>
+            <span style="font-size:12px;color:var(--ink2)">强度</span>
+            <div class="num"><button data-num="strength" data-step="-1">−</button><span class="v" id="n-strength">2</span><button data-num="strength" data-step="1">+</button></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="grp">
+          <div class="gt">自动腐蚀</div>
+          <div class="field">
+            <span class="n">每隔</span>
+            <div class="num"><button data-num="every" data-step="-1">−</button><span class="v" id="n-every">3</span><button data-num="every" data-step="1">+</button></div>
+            <span class="tail">分钟腐蚀一次</span>
+          </div>
+          <div class="field" style="margin-bottom:0">
+            <span class="n">腐蚀稀有度</span>
+            <div class="chips" id="chips">
+              <button data-r="灰">灰</button><button data-r="绿">绿</button>
+              <button data-r="蓝">蓝</button><button data-r="金">金</button><button data-r="红">红</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="grp">
+          <div class="gt">通用</div>
+          <div class="field">
+            <span class="n">读污染度间隔</span>
+            <div class="num"><button data-num="read" data-step="-5">−</button><span class="v" id="n-read">30</span><button data-num="read" data-step="5">+</button></div>
+            <span class="tail">秒</span>
+          </div>
+          <div class="row">
+            <div><div class="lb">主题</div></div>
+            <div class="seg" style="margin-left:auto;width:150px" id="seg-theme">
+              <button data-v="light">浅色</button><button data-v="dark">深色</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot" id="foot" style="display:none">
+    <button class="btn ghost" id="reset">恢复默认</button>
+    <button class="btn primary" id="save">保存</button>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

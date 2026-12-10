@@ -13,3 +13,4 @@ assets/crop/
 # 调试时的临时截图（根目录，别提交）
 /*.png
 /*_ocr.json
+assets/app_*.png

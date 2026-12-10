@@ -40,6 +40,7 @@ CUBE_SLOT_DY = (-178, -126, -74)      # 3 行中心 y
 CUBE_SLOT_HW = 21                     # 单格半宽
 CUBE_SLOT_HH = 23                     # 单格半高
 CUBE_CONFIRM_DX = 136                 # 「腐蚀」按钮在自动填充右边约 136px
+CUBE_MAX_ROUNDS = 12                  # 一次自动腐蚀最多连做几轮（防死循环）
 
 STATE_IDLE = "空闲"
 STATE_WATCH = "监控中"
@@ -82,7 +83,13 @@ class Engine(threading.Thread):
         self._last_pollution = None
         self._last_img = None
         # 本次运行的统计：开了多少宝箱、腐蚀一共拿到多少污染度
-        self.stats = {"chests": 0, "corrupt_gain": 0, "corrupt_runs": 0}
+        self.stats = {"chests_farm": 0, "chests_plague": 0,
+                      "corrupt_gain": 0, "corrupt_runs": 0}
+        # 自动腐蚀：开关 + 间隔（分钟）+ 下一次的时间
+        self.corrupt_enabled = True
+        self.corrupt_every = 3.0
+        self.next_corrupt = None
+        self.sync_auto_corrupt()
 
     # ============================================================ 基础
     def log(self, text, tag="info"):
@@ -120,6 +127,20 @@ class Engine(threading.Thread):
     def _click_ratio(self, rx, ry, why=""):
         w, h = winapi.client_size(self.hwnd)
         return self._click_at(int(rx * w), int(ry * h), why)
+
+    def _park_mouse(self):
+        """把鼠标挪到窗口左上角的空地上。
+
+        游戏里鼠标悬停在节点上会弹说明框，读污染度时正好挡在数字上；
+        点完就把指针挪开，等它自己收起来。
+        """
+        try:
+            w, h = winapi.client_size(self.hwnd)
+            x, y = int(w * 0.06), int(h * 0.06)
+            winapi.set_cursor_pos(*winapi.client_to_screen(self.hwnd, x, y))
+            self._pause(0.4)
+        except Exception:
+            pass
 
     def _esc(self):
         # Esc 同样只发给有键盘焦点的窗口，先抢焦点（不点鼠标，避免误触弹窗）
@@ -661,6 +682,8 @@ class Engine(threading.Thread):
             # 节点标记在文字正上方（旗子 + 光圈）；实测点太靠上会落空，往下收一点
             self._click_at(node["cx"], node["cy"] - 35, "瘟疫节点")
             self._pause(2.0)
+            # 鼠标停在节点上会浮出说明弹窗，挡住左上角的污染度数字
+            self._park_mouse()
         else:
             self.log("没找到瘟疫节点", "warn")
             return False
@@ -832,53 +855,81 @@ class Engine(threading.Thread):
         self.log("连填 %d 次都没有能腐蚀的装备" % max_fills, "warn")
         return None, None
 
-    def corrupt_once(self):
-        """开魔方 → 切腐蚀 → 自动填充 → 退回没勾选的稀有度 → 腐蚀一轮。
+    def _corrupt_round(self, auto, wanted):
+        """腐蚀一轮：自动填充 → 退回没勾选的 → 点腐蚀 → 读污染度。
 
-        返回污染度变化；没腐蚀返回 None。
+        返回 (是否真腐蚀了, auto, 腐蚀后的污染度)。
         """
-        self.state(STATE_CORRUPT)
-        if not self.open_cube():
-            return None
-        before = self.read_pollution(ui="cube")
-
-        if not self._select_cube_mode("腐蚀"):
-            self.close_panels()
-            return None
-
-        auto = self._find_auto_fill()
-        if auto is None:
-            self.log("没找到「自动填充」按钮", "warn")
-            self.close_panels()
-            return None
-
-        wanted = set(str(r) for r in (self.cfg["corrupt"].get("rarities") or [])
-                     if str(r) in RARITIES)
-        if not wanted:
-            self.log("一个稀有度都没勾选，这轮不腐蚀", "warn")
-            self.close_panels()
-            return None
-
         auto, slots = self._fill_until_corrodible(auto, wanted)
         if slots is None:
-            self.close_panels()
-            return None
+            return False, auto, None
 
         # 自动填充右边的「腐蚀」按钮
         self._click_at(auto["cx"] + CUBE_CONFIRM_DX, auto["cy"], "确认腐蚀")
         # 腐蚀有动画，等它放完再读污染度
         self._pause(1.6)
+        return True, auto, self.read_pollution(ui="cube")
 
-        after = self.read_pollution(ui="cube")
-        self.close_panels()
-        self._pause(0.6)
-        if before is None or after is None:
+    def corrupt_all(self, max_rounds=None):
+        """定时腐蚀的一次任务：开魔方，一直腐蚀到没有能腐蚀的装备为止。
+
+        到点不是「腐蚀一轮九宫格就走」，而是填满 → 腐蚀 → 再填 → 再腐蚀，
+        直到「自动填充」填进来的东西里一件勾选稀有度都没有，才关面板退出。
+
+        返回这次一共涨了多少污染度；一件都没腐蚀返回 None。
+        """
+        if max_rounds is None:
+            max_rounds = CUBE_MAX_ROUNDS
+        self.state(STATE_CORRUPT)
+        if not self.open_cube():
             return None
-        d = after - before
-        self.log("腐蚀一轮：%s → %s（%+d）" % (before, after, d), "ok")
-        self._stat("corrupt_gain", d)
-        self._stat("corrupt_runs", 1)
-        return d
+        try:
+            if not self._select_cube_mode("腐蚀"):
+                return None
+
+            auto = self._find_auto_fill()
+            if auto is None:
+                self.log("没找到「自动填充」按钮", "warn")
+                return None
+
+            wanted = set(str(r)
+                         for r in (self.cfg["corrupt"].get("rarities") or [])
+                         if str(r) in RARITIES)
+            if not wanted:
+                self.log("一个稀有度都没勾选，这轮不腐蚀", "warn")
+                return None
+
+            last = self.read_pollution(ui="cube")
+            total = 0
+            rounds = 0
+            while rounds < max_rounds:
+                ok, auto, after = self._corrupt_round(auto, wanted)
+                if not ok:
+                    break
+                rounds += 1
+                self._stat("corrupt_runs", 1)
+                if last is not None and after is not None:
+                    d = after - last
+                    total += d
+                    self._stat("corrupt_gain", d)
+                    self.log("腐蚀第 %d 轮：%s → %s（%+d）"
+                             % (rounds, last, after, d), "ok")
+                else:
+                    self.log("腐蚀第 %d 轮（污染度没读出来）" % rounds, "ok")
+                if after is not None:
+                    last = after
+
+            if rounds == 0:
+                return None
+            if rounds >= max_rounds:
+                self.log("连腐蚀 %d 轮还有装备，先停下，等下一轮定时"
+                         % max_rounds, "warn")
+            else:
+                self.log("腐蚀完了，一共动 %d 轮" % rounds, "ok")
+            return total
+        finally:
+            self.close_panels()
+            self._pause(0.6)
 
     # ============================================================ 宝箱
     def watch_chests(self, img, panel_open=False, count=True):
@@ -900,7 +951,9 @@ class Engine(threading.Thread):
             if self._click_at(cx, cy, "宝箱"):
                 opened += 1
         if count and opened:
-            self._stat("chests", opened)
+            # 瘟疫本和装备本分开记：两边掉的箱子价值不一样
+            self._stat("chests_plague" if self._in_plague else "chests_farm",
+                       opened)
         self._pause(0.5)
         if not panel_open:
             self._esc()
@@ -908,7 +961,16 @@ class Engine(threading.Thread):
 
     # ============================================================ 读污染度
     def poll(self):
-        """开传送门读一次污染度；没有污染条就切到瘟疫之地再读。"""
+        """读一次污染度：哪个面板开着就读哪个，都没开才去开传送门。
+
+        魔方页左上角也有污染度数字，正在腐蚀时不用再切成传送门来回切。
+        """
+        img = self._capture()
+        ui = self.identify(img)
+        if ui in ("portal", "cube"):
+            p = self.read_pollution(img, ui)
+            if p is not None:
+                return p
         if not self.open_portal():
             return None
         img = self._capture()
@@ -1147,6 +1209,10 @@ class Engine(threading.Thread):
         last_chest = 0.0
         poll_after = 0.0
 
+        # 自动腐蚀是独立开关：隔 every_minutes 分钟去魔方腐蚀一次，
+        # 和污染度阈值无关（阈值只决定刷装备还是刷瘟疫）
+        self.sync_auto_corrupt()
+
         self.state(STATE_WATCH)
         while not self.stop_event.is_set():
             if self.pause_event.is_set():
@@ -1183,6 +1249,24 @@ class Engine(threading.Thread):
             if ui == "warehouse":
                 self.close_panels()
                 if not self._wait(0.8):
+                    break
+                continue
+
+            # 到点了就腐蚀一轮（开关关着时 next_corrupt 为 None）
+            if self.next_corrupt is not None and time.time() >= self.next_corrupt:
+                self.next_corrupt = time.time() + self.corrupt_every * 60
+                try:
+                    self.log("到自动腐蚀时间了，开魔方", "act")
+                    d = self.corrupt_all()
+                    if d is None:
+                        self.log("这次没腐蚀到东西（没装备或没进到魔方）", "dim")
+                    elif d < 0:
+                        self.log("腐蚀没涨污染度（%+d）" % d, "dim")
+                except StopRequested:
+                    raise
+                except Exception as e:
+                    self.log("自动腐蚀出错：%s" % e, "warn")
+                if not self._wait(0.6):
                     break
                 continue
 
@@ -1230,23 +1314,14 @@ class Engine(threading.Thread):
             return read_every
 
         if p < low:
-            if not [r for r in (self.cfg["corrupt"].get("rarities") or [])
-                    if r in RARITIES]:
-                # 没勾颜色时 corrupt_once 会直接返回 None，别把它当成
-                # 「没装备」而跑去刷装备关卡
-                self.log("没勾选任何腐蚀稀有度，先在上面选一个颜色", "warn")
-                return read_every
-            self.log("低于腐蚀线 %d，去腐蚀装备" % low, "warn")
-            d = self.corrupt_once()
-            if d is not None and d > 0:
-                # 刷装备时按规定节奏：每 farm_wait 秒腐蚀一次、再看污染度
-                return farm_wait if self._farming else read_every
-            if not self._farming:
-                self.log("没装备可腐蚀了，去刷装备关卡", "warn")
-                ok = self.start_farm_level()
-                return farm_wait if ok else read_every
-            self.log("还没刷到能腐蚀的装备，继续在这里刷", "dim")
-            return farm_wait
+            # 低污染 = 该刷装备了；腐蚀不在这里做，由「自动腐蚀装备」的
+            # 定时开关单独驱动（见 _loop 里的 next_corrupt）
+            if self._farming:
+                self.log("污染度 %d 仍低于 %d，继续刷装备" % (p, low), "dim")
+                return farm_wait
+            self.log("低于 %d，去刷装备关卡" % low, "warn")
+            ok = self.start_farm_level()
+            return farm_wait if ok else read_every
 
         # 中间值：传送门留着开，方便实时看污染度
         self.state(self._run_state())
@@ -1279,6 +1354,20 @@ class Engine(threading.Thread):
                 pass
 
     # ============================================================ 控制
+    def sync_auto_corrupt(self):
+        """按配置重设自动腐蚀开关和倒计时。
+
+        界面上的开关 / 间隔改完立刻调它，运行中也能生效。
+        """
+        c = self.cfg["corrupt"]
+        self.corrupt_enabled = bool(c.get("enabled", True))
+        try:
+            self.corrupt_every = max(1.0, float(c.get("every_minutes", 3) or 3))
+        except (TypeError, ValueError):
+            self.corrupt_every = 3.0
+        self.next_corrupt = (time.time() + self.corrupt_every * 60
+                             if self.corrupt_enabled else None)
+
     def pause(self):
         self.pause_event.set()
 

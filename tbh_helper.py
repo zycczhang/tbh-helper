@@ -927,7 +927,8 @@ class App(ctk.CTk):
     def _show_stats(self, s):
         """更新「宝箱已开 / 腐蚀获得」两项统计。"""
         self._last_stats = dict(s)
-        self.stat_chest.configure(text="%d 个" % int(s.get("chests", 0)))
+        total = int(s.get("chests_farm", 0)) + int(s.get("chests_plague", 0))
+        self.stat_chest.configure(text="%d 个" % total)
         self.stat_gain.configure(text="%+d" % int(s.get("corrupt_gain", 0)))
 
     def _update_hint(self):
@@ -1056,9 +1057,13 @@ class App(ctk.CTk):
         self.time_lbl.configure(text="00:00:00")
         winapi.release_mouse()
         s = self._last_stats or {}
-        if had_engine and (s.get("chests") or s.get("corrupt_runs")):
-            self.log("本次统计：宝箱 %d 个，腐蚀 %d 轮共获得污染度 %+d"
-                     % (int(s.get("chests", 0)), int(s.get("corrupt_runs", 0)),
+        if had_engine and (s.get("chests_farm") or s.get("chests_plague")
+                           or s.get("corrupt_runs")):
+            self.log("本次统计：装备本宝箱 %d 个，瘟疫本宝箱 %d 个，"
+                     "腐蚀 %d 轮共获得污染度 %+d"
+                     % (int(s.get("chests_farm", 0)),
+                        int(s.get("chests_plague", 0)),
+                        int(s.get("corrupt_runs", 0)),
                         int(s.get("corrupt_gain", 0))), "ok")
         self._last_stats = {"chests": 0, "corrupt_gain": 0, "corrupt_runs": 0}
         # 「已停止」由引擎线程退出时打印，保证这句话出现时真的已经停了

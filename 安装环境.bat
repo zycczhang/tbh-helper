@@ -38,7 +38,7 @@ echo [3/3] installing requirements ...
 if not exist "assets\templates" mkdir "assets\templates"
 
 echo.
-".venv\Scripts\python.exe" -c "import sys,numpy,PIL,tkinter,customtkinter;print('python',sys.version.split()[0]);print('numpy',numpy.__version__);print('pillow',PIL.__version__);print('tkinter ok');print('customtkinter',customtkinter.__version__)"
+".venv\Scripts\python.exe" -c "import sys,numpy,PIL,webview;print('python',sys.version.split()[0]);print('numpy',numpy.__version__);print('pillow',PIL.__version__);print('pywebview ok')"
 echo.
 echo Done. Now run 启动.bat
 pause

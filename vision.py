@@ -189,19 +189,26 @@ def ocr_items(img, box=None):
 
 # ------------------------------------------------------------------ 宝箱
 def find_chests(img, y0_ratio=0.70, y1_ratio=0.86,
-                min_w=50, max_w=110, min_density=8,
-                min_h=40, row_fill=0.88):
+                min_w=45, max_w=130, min_density=8,
+                min_h=30, max_h=80, row_fill=0.80,
+                min_v=120, sat_max=110):
     """在战斗画面**上方**找宝箱。
 
-    宝箱特征：白/浅灰描边的方框（约 70x50），框里是深色图标。
-    用「浅色低饱和像素在竖直方向成列」来找，比模板匹配快一个数量级，
+    宝箱特征：浅色描边的方框（约 70x48），框里是深色图标。
+    用「浅色像素在竖直方向成列」来找，比模板匹配快一个数量级，
     而且不受图标内容（不同掉落物）影响。
 
+    浅色**不能只认白色**：普通箱子是白/银框，品质箱子整块带色——
+    实测蓝箱子主体 RGB≈(140,205,225)，有些部位只有 (124,194,215)，
+    按「每个通道都要 >175」的老判据整块都进不来，宝箱就漏了。
+    所以判据改成「最暗的通道也够亮 + 饱和度不高」（min_v / sat_max），
+    白、浅灰、浅蓝、蓝都算浅色，深色图标和纯彩色（伤害数字、剑光）不算。
+
     战斗画面（角色、血条、剑光、伤害数字）固定在窗口最下面一条，
-    从 y≈0.86 开始；宝箱掉在它上面（实测 y≈0.835），所以**只扫到 0.86 为止**，
+    从 y≈0.86 开始；宝箱掉在它上面（实测 y≈0.83），所以**只扫到 0.86 为止**，
     战斗画面里的白斑根本不会进入识别。
 
-    另外要求有一条**几乎铺满整个宽度的白色横边**（宝箱的上下边），
+    另外要求有一条**几乎铺满整个宽度的浅色横边**（宝箱的上下边），
     剑光、伤害数字这类白斑是斜的/碎的，没有这样的横边。
 
     返回 [(cx, cy, w, h), ...]。
@@ -212,11 +219,9 @@ def find_chests(img, y0_ratio=0.70, y1_ratio=0.86,
     if y1 <= y0:
         return []
     band = a[y0:y1]
-    r = band[:, :, 0]
-    g = band[:, :, 1]
-    b = band[:, :, 2]
-    light = ((r > 175) & (g > 175) & (b > 175)
-             & (np.abs(r - g) < 30) & (np.abs(g - b) < 30) & (np.abs(r - b) < 30))
+    mx = band.max(axis=2)
+    mn = band.min(axis=2)
+    light = (mn > min_v) & ((mx - mn) < sat_max)
     col = light.sum(axis=0)
     runs, start = [], None
     for x, c in enumerate(col):
@@ -247,7 +252,7 @@ def find_chests(img, y0_ratio=0.70, y1_ratio=0.86,
             segs.append((s, len(on)))
         for ry0, ry1 in segs:
             hh = ry1 - ry0
-            if not (min_h <= hh <= 75):
+            if not (min_h <= hh <= max_h):
                 continue
             # 白色横边几乎占满整行宽度才算宝箱（剑光/数字没有这种边）
             if light[ry0:ry1, x0:x1].sum(axis=1).max() < ww * row_fill:
@@ -258,11 +263,14 @@ def find_chests(img, y0_ratio=0.70, y1_ratio=0.86,
 
 
 # ------------------------------------------------------------------ 魔方九宫格
-def cell_rarity(cell, empty_bright=40, ring_min=60):
+def cell_rarity(cell, empty_bright=40, sat_min=0.25):
     """判断魔方九宫格一格的稀有度：灰 / 绿 / 蓝 / 金 / 红；空格返回 None。
 
-    格子里有装备时，底部有白色的 Lv.xx 字、中间是图标；
-    格子外框那一圈的颜色就是稀有度（灰装外框是灰的，没有饱和色）。
+    格子里的底色就是稀有度：灰装是深灰底，绿/蓝/金/红装是整块彩色底。
+    取**四角小块的平均色**——图标在中间、Lv.xx 白字在下面，四角一定是底色。
+
+    （早先取的是「外圈那一圈」，会扫到隔壁格子的金色描边和格子之间的金线，
+    实测 4 灰 5 金被整片读成金，连灰装都被右键退回了背包。）
     """
     a = np.asarray(cell.convert("RGB"), dtype=np.int16)
     if a.size == 0:
@@ -271,16 +279,17 @@ def cell_rarity(cell, empty_bright=40, ring_min=60):
         return None                      # 没有图标 / 等级字 = 空格
 
     h, w = a.shape[:2]
-    t = max(3, min(6, w // 8))
-    ring = np.concatenate([a[:t].reshape(-1, 3), a[-t:].reshape(-1, 3),
-                           a[:, :t].reshape(-1, 3), a[:, -t:].reshape(-1, 3)])
-    sat = ring.max(axis=1) - ring.min(axis=1)
-    m = (sat > 40) & (ring.max(axis=1) > 50)
-    if int(m.sum()) < ring_min:
-        return "灰"                      # 外框没有饱和色 = 灰装
-    avg = ring[m].mean(axis=0)
+    p = max(3, min(8, w // 7))
+    corners = np.concatenate([a[:p, :p].reshape(-1, 3),
+                              a[:p, -p:].reshape(-1, 3),
+                              a[-p:, :p].reshape(-1, 3),
+                              a[-p:, -p:].reshape(-1, 3)])
+    avg = corners.mean(axis=0)
     r, g, b = [max(0.0, min(255.0, float(v))) / 255.0 for v in avg]
-    hue = colorsys.rgb_to_hsv(r, g, b)[0] * 360.0
+    hue, sat = colorsys.rgb_to_hsv(r, g, b)[:2]
+    if sat < sat_min:
+        return "灰"                      # 底色没有饱和色 = 灰装
+    hue *= 360.0
     if hue < 20 or hue > 340:
         return "红"
     if hue < 60:
