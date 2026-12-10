@@ -279,20 +279,45 @@ class Engine(threading.Thread):
 
         Tab / Esc 只发给「有键盘焦点」的窗口：光用 SetForegroundWindow 把窗口
         顶到前台，焦点常常还在助手窗口上，按 Tab 就毫无反应。
-        战斗画面 → 鼠标点一下中下方空白处（最稳）；
-        弹窗开着 → 不点，免得误触地图 / 按钮，只抢焦点。
+
+        战斗画面 → 鼠标点一下**正中间的空地**拿焦点；
+        弹窗/别的页面开着，或者中间不是空地 → 不点，免得误触按钮，只抢焦点。
+
+        注意别点左下角（老版本点的 0.35w, 0.92h）：那一块是「下一关」入口，
+        点下去直接进下一关。
         """
-        if self.identify(self._capture()) != "battle":
+        img = self._capture()
+        if self.identify(img) != "battle":
             winapi.focus_window(self.hwnd)
             return False
 
-        w, h = winapi.client_size(self.hwnd)
-        x, y = int(w * 0.35), int(h * 0.92)
-        self.log("点一下战斗画面拿焦点 (%d,%d)" % (x, y), "act")
+        w, h = img.size
+        x, y = int(w * 0.5), int(h * 0.5)
+        if not self._is_empty(img, x, y):
+            self.log("画面中间不是空地，只抢焦点不点", "dim")
+            winapi.focus_window(self.hwnd)
+            return False
+
+        self.log("点一下战斗画面中间拿焦点 (%d,%d)" % (x, y), "act")
         winapi.to_foreground(self.hwnd)
         winapi.click(self.hwnd, x, y)
         self._pause(float(self.cfg["game"]["click_delay"]) * 0.6)
         return True
+
+    @staticmethod
+    def _is_empty(img, x, y, half=30, bright=90, max_bright_px=20):
+        """(x, y) 周围一小块是不是空地：没有按钮/图标那种亮像素。
+
+        战斗画面上方是纯黑背景，中间一定是空的；背包 / 英雄页开着时
+        同一块地方全是装备图标，这时候宁可只抢焦点也不点。
+        """
+        g = vision.to_gray(img)
+        h, w = g.shape[:2]
+        x0, x1 = max(0, x - half), min(w, x + half)
+        y0, y1 = max(0, y - half), min(h, y + half)
+        if x1 <= x0 or y1 <= y0:
+            return False
+        return int((g[y0:y1, x0:x1] > bright).sum()) <= max_bright_px
 
     def _ensure_menu(self):
         """确保菜单栏开着；返回菜单当前是否可见。"""

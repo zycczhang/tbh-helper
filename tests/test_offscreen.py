@@ -739,7 +739,12 @@ class TestStopRequested(unittest.TestCase):
 class TestFocusBeforeTab(unittest.TestCase):
     """Tab 只发给有键盘焦点的窗口，按之前必须先点一下战斗画面。"""
 
-    def test_focus_click_on_battle(self):
+    def test_focus_click_lands_in_the_middle(self):
+        """点战斗画面正中间的空地。
+
+        老版本点 (0.35w, 0.92h)，正好落在左下角的「下一关」入口上，
+        每拿一次焦点就进一关。
+        """
         eng = make_engine(fixture("battle_no_menu.png"))
         calls = []
         orig = (engmod.winapi.client_size, engmod.winapi.to_foreground,
@@ -754,10 +759,34 @@ class TestFocusBeforeTab(unittest.TestCase):
              engmod.winapi.click) = orig
         self.assertEqual(len(calls), 1, calls)
         x, y = calls[0]
-        # 落在最下面那条战斗画面里（实测内容带在 y 956~1054）
-        self.assertTrue(0 < x < 1212 and 0 < y < 1115, calls)
-        self.assertGreater(y, int(1115 * 0.85), calls)
-        self.assertLess(y, int(1115 * 0.97), calls)
+        self.assertLess(abs(x - 1212 // 2), 8, calls)
+        self.assertLess(abs(y - 1115 // 2), 8, calls)
+        # 别落回左下角那块「下一关」入口
+        self.assertGreater(x, int(1212 * 0.4), calls)
+        self.assertLess(y, int(1115 * 0.7), calls)
+
+    def test_center_of_hero_page_is_not_empty(self):
+        """英雄页那张截图中间全是装备格，空地图那张中间是纯黑背景。"""
+        busy = fixture("battle_two_chests.png")
+        w, h = busy.size
+        self.assertFalse(engmod.Engine._is_empty(busy, w // 2, h // 2))
+        self.assertTrue(engmod.Engine._is_empty(
+            fixture("battle_no_menu.png"), w // 2, h // 2))
+
+    def test_focus_skips_click_when_center_is_not_empty(self):
+        """英雄页/背包页开着时中间全是装备格，点下去会误触，只能抢焦点。"""
+        eng = make_engine(fixture("battle_two_chests.png"))
+        # 标题上认不出英雄页，identify 会当成 battle：正好验证「看中间空地」这道保险
+        eng.identify = lambda img: "battle"
+        calls = []
+        orig = (engmod.winapi.click, engmod.winapi.focus_window)
+        engmod.winapi.click = lambda h, x, y: calls.append((x, y))
+        engmod.winapi.focus_window = lambda h: True
+        try:
+            self.assertFalse(eng._focus_game())
+        finally:
+            engmod.winapi.click, engmod.winapi.focus_window = orig
+        self.assertEqual(calls, [])
 
     def test_focus_does_not_click_inside_panel(self):
         eng = make_engine(fixture("portal_plague.png"))
