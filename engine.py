@@ -280,11 +280,12 @@ class Engine(threading.Thread):
         Tab / Esc 只发给「有键盘焦点」的窗口：光用 SetForegroundWindow 把窗口
         顶到前台，焦点常常还在助手窗口上，按 Tab 就毫无反应。
 
-        战斗画面 → 鼠标点一下**正中间的空地**拿焦点；
-        弹窗/别的页面开着，或者中间不是空地 → 不点，免得误触按钮，只抢焦点。
+        战斗画面 → 鼠标点一下**底部战斗带的水平中间**拿焦点；
+        弹窗/别的页面开着 → 不点，免得误触按钮，只抢焦点。
 
-        注意别点左下角（老版本点的 0.35w, 0.92h）：那一块是「下一关」入口，
-        点下去直接进下一关。
+        要点在战斗画面本身上（底下那条有角色、地面），点上面那块黑天空
+        游戏收不到，键盘焦点还是拿不到。横向别用 0.35w（老版本）：
+        那一点是左下角的「下一关」入口，点一下就进下一关。
         """
         img = self._capture()
         if self.identify(img) != "battle":
@@ -292,9 +293,11 @@ class Engine(threading.Thread):
             return False
 
         w, h = img.size
-        x, y = int(w * 0.5), int(h * 0.5)
-        if not self._is_empty(img, x, y):
-            self.log("画面中间不是空地，只抢焦点不点", "dim")
+        x, y = int(w * 0.5), int(h * 0.92)
+        # 战斗带上方的天空是黑的；英雄页 / 背包页开着时那块被面板盖满，
+        # 这时点下去会点到面板上的按钮，只抢焦点不点。
+        if not self._is_empty(img, int(w * 0.5), int(h * 0.45)):
+            self.log("上面那块被面板占着，只抢焦点不点", "dim")
             winapi.focus_window(self.hwnd)
             return False
 

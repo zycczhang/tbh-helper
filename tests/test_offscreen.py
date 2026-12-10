@@ -739,11 +739,11 @@ class TestStopRequested(unittest.TestCase):
 class TestFocusBeforeTab(unittest.TestCase):
     """Tab 只发给有键盘焦点的窗口，按之前必须先点一下战斗画面。"""
 
-    def test_focus_click_lands_in_the_middle(self):
-        """点战斗画面正中间的空地。
+    def test_focus_click_lands_on_the_battle_strip(self):
+        """点底部战斗带的水平中间。
 
         老版本点 (0.35w, 0.92h)，正好落在左下角的「下一关」入口上，
-        每拿一次焦点就进一关。
+        每拿一次焦点就进一关；点上面的黑天空游戏又收不到，焦点拿不到。
         """
         eng = make_engine(fixture("battle_no_menu.png"))
         calls = []
@@ -760,23 +760,24 @@ class TestFocusBeforeTab(unittest.TestCase):
         self.assertEqual(len(calls), 1, calls)
         x, y = calls[0]
         self.assertLess(abs(x - 1212 // 2), 8, calls)
-        self.assertLess(abs(y - 1115 // 2), 8, calls)
+        # 落在最下面那条战斗带里（实测内容带在 y 956~1054）
+        self.assertGreater(y, int(1115 * 0.85), calls)
+        self.assertLess(y, int(1115 * 0.97), calls)
         # 别落回左下角那块「下一关」入口
         self.assertGreater(x, int(1212 * 0.4), calls)
-        self.assertLess(y, int(1115 * 0.7), calls)
 
-    def test_center_of_hero_page_is_not_empty(self):
-        """英雄页那张截图中间全是装备格，空地图那张中间是纯黑背景。"""
+    def test_sky_is_not_empty_when_panels_open(self):
+        """战斗带上方的天空：纯战斗画面是黑的，英雄/背包页开着时被面板盖满。"""
         busy = fixture("battle_two_chests.png")
         w, h = busy.size
-        self.assertFalse(engmod.Engine._is_empty(busy, w // 2, h // 2))
+        self.assertFalse(engmod.Engine._is_empty(busy, w // 2, int(h * 0.45)))
         self.assertTrue(engmod.Engine._is_empty(
-            fixture("battle_no_menu.png"), w // 2, h // 2))
+            fixture("battle_no_menu.png"), w // 2, int(h * 0.45)))
 
-    def test_focus_skips_click_when_center_is_not_empty(self):
-        """英雄页/背包页开着时中间全是装备格，点下去会误触，只能抢焦点。"""
+    def test_focus_skips_click_when_panels_are_open(self):
+        """英雄页/背包页开着时上面那块全是装备格，点下去会误触，只能抢焦点。"""
         eng = make_engine(fixture("battle_two_chests.png"))
-        # 标题上认不出英雄页，identify 会当成 battle：正好验证「看中间空地」这道保险
+        # 标题上认不出英雄页，identify 会当成 battle：正好验证「看天空」这道保险
         eng.identify = lambda img: "battle"
         calls = []
         orig = (engmod.winapi.click, engmod.winapi.focus_window)
